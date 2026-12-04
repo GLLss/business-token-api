@@ -1,0 +1,1238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>大模型 Token 网关后台 Demo</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --panel: #fff;
+      --line: #e5e9f2;
+      --text: #182233;
+      --muted: #68758a;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --success: #16a34a;
+      --warning: #d97706;
+      --danger: #dc2626;
+      --purple: #7c3aed;
+      --radius: 14px;
+      --shadow: 0 12px 35px rgba(24, 34, 51, .07);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      font-size: 14px;
+    }
+    .app { min-height: 100vh; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 60px;
+      padding: 0 22px;
+      background: #0f172a;
+      color: #fff;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 16px; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      font-size: 13px;
+    }
+    .switch {
+      display: flex;
+      padding: 3px;
+      border: 1px solid rgba(255,255,255,.2);
+      border-radius: 999px;
+      background: rgba(255,255,255,.08);
+    }
+    .switch button {
+      border: 0;
+      border-radius: 999px;
+      padding: 6px 12px;
+      color: rgba(255,255,255,.7);
+      background: transparent;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .switch button.active { background: #fff; color: #172033; font-weight: 650; }
+    .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+    .search {
+      width: 260px;
+      padding: 8px 12px;
+      border: 1px solid rgba(255,255,255,.18);
+      border-radius: 10px;
+      background: rgba(255,255,255,.1);
+      color: #fff;
+      outline: none;
+    }
+    .search::placeholder { color: rgba(255,255,255,.55); }
+    .icon-button {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border: 0;
+      border-radius: 10px;
+      background: rgba(255,255,255,.1);
+      color: #fff;
+      cursor: pointer;
+    }
+    .icon-button .dot {
+      position: absolute;
+      top: 7px;
+      right: 8px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ef4444;
+    }
+    .avatar {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: #3b82f6;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .layout { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-height: calc(100vh - 60px); }
+    aside {
+      padding: 18px 14px;
+      background: #101a2e;
+      color: #b8c2d5;
+      overflow-y: auto;
+    }
+    .workspace { padding: 18px 22px 40px; }
+    .menu-title {
+      margin: 0 10px 8px;
+      color: #6f7f99;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+    }
+    .menu-group { margin-bottom: 22px; }
+    .menu {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      margin: 1px 0;
+      padding: 10px 11px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      font-size: 13.5px;
+    }
+    .menu:hover { background: rgba(255,255,255,.06); color: #fff; }
+    .menu.active { background: rgba(59,130,246,.22); color: #fff; font-weight: 650; }
+    .menu span { margin-left: 8px; }
+    .menu .count { margin-left: auto; font-size: 11px; color: #93a2b8; }
+    main { overflow: hidden; }
+    .page-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 18px; }
+    .page-title { margin: 0; font-size: 24px; line-height: 1.2; }
+    .page-sub { margin: 6px 0 0; color: var(--muted); }
+    .page-actions { margin-left: auto; display: flex; gap: 10px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 7px 13px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .btn.primary { border-color: var(--primary); background: var(--primary); color: #fff; }
+    .btn.ghost { background: transparent; }
+    .btn.danger { border-color: #fecaca; background: #fef2f2; color: var(--danger); }
+    .btn:hover { filter: brightness(.98); }
+    .grid { display: grid; gap: 14px; }
+    .grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); }
+    .card-body { padding: 16px; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 15px 16px;
+      border-bottom: 1px solid var(--line);
+      font-weight: 700;
+    }
+    .card-head .link { margin-left: auto; color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; }
+    .metric-label { color: var(--muted); font-size: 12px; font-weight: 600; }
+    .metric-value { margin: 7px 0 4px; font-size: 24px; font-weight: 750; }
+    .metric-trend { font-size: 12px; font-weight: 650; }
+    .up { color: var(--success); }
+    .down { color: var(--danger); }
+    .warn { color: var(--warning); }
+    .panel {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fbfcff;
+    }
+    .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .select {
+      min-width: 112px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--text);
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      padding: 11px 14px;
+      background: #f8fafc;
+      color: #54617a;
+      font-size: 12px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    td { padding: 12px 14px; border-top: 1px solid var(--line); white-space: nowrap; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: #f8fbff; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #41506b; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge.green { background: #ecfdf3; color: #15803d; }
+    .badge.red { background: #fef2f2; color: #dc2626; }
+    .badge.orange { background: #fff7ed; color: #c2610c; }
+    .badge.blue { background: #eff6ff; color: #1d4ed8; }
+    .badge.gray { background: #f2f4f7; color: #5c6a82; }
+    .badge.purple { background: #f5f3ff; color: #6d28d9; }
+    .progress { height: 7px; overflow: hidden; border-radius: 999px; background: #e9edf5; }
+    .progress span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #7c3aed); }
+    .bars { display: flex; align-items: flex-end; gap: 5px; height: 140px; }
+    .bar { flex: 1; min-height: 4px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, #60a5fa, #2563eb); }
+    .bar.warn { background: linear-gradient(180deg, #fbbf24, #d97706); }
+    .bar.error { background: linear-gradient(180deg, #f87171, #dc2626); }
+    .split { display: grid; grid-template-columns: 1fr 340px; gap: 14px; }
+    .legend { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .legend li { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .legend i { width: 9px; height: 9px; border-radius: 3px; }
+    .timeline { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+    .timeline li { position: relative; padding: 0 0 16px 22px; }
+    .timeline li:before { position: absolute; left: 0; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); content: ""; }
+    .timeline li:after { position: absolute; left: 4px; top: 14px; bottom: 0; width: 1px; background: var(--line); content: ""; }
+    .timeline li:last-child:after { display: none; }
+    .time-title { font-weight: 700; }
+    .time-meta { margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .empty { padding: 34px; color: var(--muted); text-align: center; }
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(15, 23, 42, .42);
+    }
+    .modal-mask.open { display: flex; }
+    .modal { width: min(860px, 100%); max-height: 86vh; overflow: auto; border-radius: 16px; background: #fff; box-shadow: 0 20px 60px rgba(15,23,42,.2); }
+    .modal-head { display: flex; align-items: center; gap: 12px; padding: 17px 20px; border-bottom: 1px solid var(--line); }
+    .modal-title { margin: 0; font-size: 19px; }
+    .modal-close { margin-left: auto; border: 0; border-radius: 8px; background: #f2f4f7; width: 30px; height: 30px; cursor: pointer; }
+    .modal-body { padding: 18px 20px; }
+    .detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 60;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #0f172a;
+      color: #fff;
+      box-shadow: 0 12px 30px rgba(15,23,42,.2);
+    }
+    footer { padding: 18px 22px; color: #7787a0; font-size: 12px; }
+    @media (max-width: 1180px) {
+      .layout { grid-template-columns: 78px minmax(0, 1fr); }
+      aside .menu span, aside .menu-title, aside .menu .count { display: none; }
+      .split, .grid.cols-5, .grid.cols-4, .grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .search { display: none; }
+    }
+    @media (max-width: 760px) {
+      .layout { display: block; }
+      aside { height: auto; }
+      aside .menu span, aside .menu-title, aside .menu .count { display: initial; }
+      .split, .grid.cols-2, .grid.cols-3, .grid.cols-4, .grid.cols-5 { grid-template-columns: 1fr; }
+      .page-actions { margin-left: 0; width: 100%; }
+      .page-actions .btn { flex: 1; justify-content: center; }
+      .detail-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      background: #f4f5f7;
+      color: #1f2937;
+    }
+    .topbar {
+      height: 48px;
+      padding: 0 14px;
+      gap: 12px;
+      background: #fff;
+      color: #1f2937;
+      border-bottom: 1px solid #d8dde5;
+      box-shadow: none;
+    }
+    .brand { gap: 8px; font-size: 14px; font-weight: 650; color: #111827; }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      background: #fff;
+      color: #2563eb;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .switch {
+      padding: 0;
+      border: 1px solid #d8dde5;
+      border-radius: 5px;
+      background: #f8fafc;
+      overflow: hidden;
+    }
+    .switch button {
+      padding: 5px 10px;
+      color: #52616f;
+      font-size: 12px;
+      border-radius: 0;
+    }
+    .switch button.active { background: #fff; color: #2563eb; box-shadow: inset 0 -2px 0 #2563eb; }
+    .search {
+      width: 240px;
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid #d8dde5;
+      border-radius: 4px;
+      background: #fff;
+      color: #1f2937;
+      font-size: 12px;
+    }
+    .search::placeholder { color: #7b8794; }
+    .icon-button {
+      width: auto;
+      min-width: 28px;
+      height: 28px;
+      padding: 0 7px;
+      border: 1px solid #d8dde5;
+      border-radius: 4px;
+      background: #fff;
+      color: #4b5563;
+      font-size: 12px;
+    }
+    .avatar {
+      width: 26px;
+      height: 26px;
+      border: 1px solid #d8dde5;
+      border-radius: 50%;
+      background: #f1f5f9;
+      color: #4b5563;
+      font-size: 11px;
+    }
+    .layout { grid-template-columns: 212px minmax(0, 1fr); min-height: calc(100vh - 48px); }
+    aside {
+      padding: 8px;
+      background: #f8f9fb;
+      color: #4b5563;
+      border-right: 1px solid #d8dde5;
+    }
+    .menu-title {
+      margin: 10px 6px 4px;
+      color: #7b8794;
+      font-size: 11px;
+      letter-spacing: .02em;
+    }
+    .menu-group { margin-bottom: 10px; }
+    .menu {
+      margin: 0;
+      padding: 6px 7px;
+      border-radius: 4px;
+      color: #52616f;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+    .menu span:first-child { display: none; }
+    .menu span:not(.count) { margin-left: 0; }
+    .menu:hover { background: #eef1f5; color: #1f2937; }
+    .menu.active {
+      background: #e9eef7;
+      color: #1d4ed8;
+      box-shadow: inset 2px 0 0 #2563eb;
+      font-weight: 650;
+    }
+    .menu .count { font-size: 10.5px; color: #7b8794; }
+    .workspace { padding: 12px 14px 28px; }
+    .page-head { align-items: center; margin-bottom: 10px; }
+    .page-title { font-size: 18px; line-height: 1.25; font-weight: 650; }
+    .page-sub { margin-top: 2px; font-size: 12px; }
+    .page-actions { gap: 6px; }
+    .btn {
+      min-height: 28px;
+      padding: 4px 9px;
+      border: 1px solid #d8dde5;
+      border-radius: 4px;
+      background: #fff;
+      color: #374151;
+      font-size: 12px;
+      font-weight: 550;
+    }
+    .btn.primary { border-color: #2563eb; background: #2563eb; color: #fff; }
+    .btn:hover { background: #f8fafc; filter: none; }
+    .btn.primary:hover { background: #1d4ed8; filter: none; }
+    .grid { gap: 8px; }
+    .card {
+      border: 1px solid #dde2e9;
+      border-radius: 5px;
+      background: #fff;
+      box-shadow: none;
+    }
+    .card-head {
+      min-height: 34px;
+      padding: 7px 9px;
+      border-bottom: 1px solid #e8ecf1;
+      font-size: 12.5px;
+      font-weight: 650;
+      color: #374151;
+    }
+    .card-head .link { color: #2563eb; font-size: 11.5px; }
+    .card-body { padding: 9px; }
+    .metric-label { font-size: 11px; color: #7b8794; }
+    .metric-value { margin: 3px 0 1px; font-size: 17px; font-weight: 650; line-height: 1.25; }
+    .metric-trend { font-size: 11px; }
+    .panel { padding: 7px 8px; border-radius: 4px; background: #fafbfc; }
+    .filters { gap: 6px; margin-bottom: 8px; }
+    .select {
+      min-width: 96px;
+      height: 27px;
+      padding: 0 7px;
+      border: 1px solid #d8dde5;
+      border-radius: 4px;
+      background: #fff;
+      font-size: 12px;
+    }
+    th {
+      padding: 6px 8px;
+      background: #f8fafc;
+      color: #6b7280;
+      font-size: 11px;
+      font-weight: 650;
+    }
+    td { padding: 6px 8px; border-color: #edf0f4; font-size: 12px; color: #374151; }
+    .mono { font-size: 11px; color: #52616f; }
+    .badge {
+      padding: 1px 5px;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.5;
+    }
+    .badge.green { background: #f0fdf4; border-color: #dcfce7; color: #15803d; }
+    .badge.red { background: #fef2f2; border-color: #fee2e2; color: #b91c1c; }
+    .badge.orange { background: #fff7ed; border-color: #ffedd5; color: #b45309; }
+    .badge.blue { background: #eff6ff; border-color: #dbeafe; color: #1d4ed8; }
+    .badge.gray { background: #f5f6f8; border-color: #e8ecf1; color: #52616f; }
+    .badge.purple { background: #f8fafc; border-color: #e2e8f0; color: #475569; }
+    .progress { height: 5px; border-radius: 2px; background: #e8ecf1; }
+    .progress span { background: #2563eb; border-radius: 0; }
+    .bars { height: 104px; gap: 3px; }
+    .bar { background: #94a3b8; border-radius: 1px 1px 0 0; }
+    .bar.warn { background: #d97706; }
+    .bar.error { background: #dc2626; }
+    .split { grid-template-columns: minmax(0, 1fr) 285px; gap: 8px; }
+    .legend li { font-size: 11.5px; }
+    .timeline li { padding-bottom: 10px; }
+    .timeline li:before { background: #94a3b8; }
+    .time-title { font-size: 12.5px; font-weight: 650; }
+    .time-meta { font-size: 11px; }
+    .empty { padding: 20px; font-size: 12px; }
+    .modal { width: min(780px, 100%); border-radius: 5px; box-shadow: 0 18px 45px rgba(15, 23, 42, .16); }
+    .modal-head { padding: 10px 12px; }
+    .modal-title { font-size: 15px; }
+    .modal-close { width: 24px; height: 24px; border-radius: 3px; }
+    .modal-body { padding: 10px 12px; }
+    .detail-grid { gap: 7px; }
+    .toast { padding: 8px 10px; border-radius: 4px; font-size: 12px; }
+    footer { padding: 10px 14px; font-size: 11px; color: #7b8794; }
+    @media (max-width: 1180px) {
+      .layout { grid-template-columns: 184px minmax(0, 1fr); }
+      .search { display: none; }
+      .split, .grid.cols-3, .grid.cols-4, .grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .layout { display: block; }
+      .menu span:first-child { display: none; }
+      .split, .grid.cols-2, .grid.cols-3, .grid.cols-4, .grid.cols-5 { grid-template-columns: 1fr; }
+      .page-actions { margin-left: 0; }
+    }
+  </style>
+  <style>
+    body { background: #fff; font-size: 14px; line-height: 22px; }
+    .topbar { height: 66px; padding: 0 16px; gap: 10px; border-bottom-color: #e5e7eb; }
+    .brand-mark { width: 28px; height: 28px; border-color: #111827; border-radius: 4px; background: #111827; color: #fff; font-size: 11px; }
+    .brand { font-size: 16px; color: #111827; }
+    .switch { background: transparent; border: 0; }
+    .switch button { padding: 6px 12px; font-size: 14px; color: #6b7280; }
+    .switch button.active { background: #f5f5f7; color: #111827; box-shadow: none; }
+    .layout { grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 66px); }
+    aside { padding: 12px 12px 12px; background: #fff; border-right: 1px solid #f0f0f2; }
+    .menu-title { margin: 12px 8px 6px; font-size: 12px; color: #9ca3af; }
+    .menu { padding: 8px 10px; font-size: 14px; color: #4b5563; }
+    .menu.active { background: #f5f5f7; color: #111827; box-shadow: none; }
+    .menu .count { font-size: 12px; color: #9ca3af; }
+    .workspace { padding: 12px 24px 32px; max-width: 1360px; }
+    .page-head { margin-bottom: 16px; }
+    .page-title { font-size: 20px; line-height: 28px; }
+    .page-sub { font-size: 12px; color: #8a94a6; }
+    .btn { min-height: 32px; padding: 6px 12px; font-size: 14px; border-radius: 4px; border-color: #e5e7eb; }
+    .btn.primary { background: #3b82f6; border-color: #3b82f6; }
+    .btn.primary:hover { background: #2563eb; }
+    .card { border-radius: 12px; border-color: #ececec; }
+    .card-head { min-height: 48px; padding: 12px 24px; font-size: 16px; color: #1f2937; border-bottom-color: #f0f0f2; }
+    .card-body { padding: 24px; }
+    .grid { gap: 16px; }
+    .metric-value { font-size: 20px; line-height: 26px; font-weight: 600; }
+    .panel { background: #fff; padding: 0; border: 0; }
+    .select { height: 32px; font-size: 14px; }
+    th { padding: 12px 0; font-size: 14px; background: #f7f8fa; border-bottom: 1px solid #ececec; color: #909399; }
+    td { padding: 14px 12px; font-size: 14px; border-color: #f5f5f7; }
+    tbody tr:hover { background: #fafafa; }
+    .section-title { margin: 24px 0 12px; font-size: 20px; line-height: 28px; font-weight: 600; color: #1f2937; }
+    .meta-line { display: flex; align-items: center; justify-content: flex-end; color: #9ca3af; font-size: 12px; margin-bottom: 12px; }
+    .filter-tabs { display: inline-flex; align-items: center; gap: 1px; padding: 2px; background: #f5f5f7; border-radius: 5px; border: 0; }
+    .filter-tabs button { min-height: 32px; padding: 6px 12px; border: 0; border-radius: 4px; background: transparent; color: #6b7280; font-size: 14px; cursor: pointer; }
+    .filter-tabs button.active { background: #fff; color: #111827; font-weight: 600; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .heatmap { display: grid; grid-template-columns: repeat(48, minmax(0, 1fr)); gap: 3px; }
+    .heat-cell { width: 16px; height: 16px; aspect-ratio: 1; border-radius: 2px; background: #f3f4f6; }
+    .heat-cell.l1 { background: #dbeafe; }
+    .heat-cell.l2 { background: #93c5fd; }
+    .heat-cell.l3 { background: #60a5fa; }
+    .heat-cell.l4 { background: #2563eb; }
+    .heat-labels { display: flex; justify-content: space-between; margin-top: 5px; color: #9ca3af; font-size: 10.5px; }
+    .stackbar { position: relative; display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 18px; flex: 1; }
+    .stackbar i { display: block; }
+    .table-inline-bar { width: 48px; height: 3px; border-radius: 2px; background: #3b82f6; display: block; margin-top: 2px; }
+    .page-title-tabs { display: flex; align-items: center; gap: 12px; margin-left: 16px; font-size: 14px; }
+    .page-title-tabs span { color: #6b7280; cursor: pointer; }
+    .page-title-tabs span.active { color: #111827; font-weight: 600; }
+    @media (max-width: 1180px) { .layout { grid-template-columns: 180px minmax(0, 1fr); } }
+    @media (max-width: 760px) { .heatmap { grid-template-columns: repeat(24, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">TG</span><span>Token Gateway Console</span></div>
+    <div class="switch" id="workspaceSwitch">
+      <button data-space="customer" class="active">客户控制台</button>
+      <button data-space="admin">运营后台</button>
+    </div>
+    <div class="topbar-right">
+      <input id="globalSearch" class="search" placeholder="搜索 request_id / 组织 / Key" />
+      <button class="icon-button" id="alertButton">提醒<span class="dot"></span></button>
+      <div class="avatar">OP</div>
+    </div>
+  </header>
+  <div class="layout">
+    <aside id="sidebar"></aside>
+    <main>
+      <section class="workspace">
+        <div class="page-head">
+        <div style="display:flex;align-items:center">
+          <h1 id="pageTitle" class="page-title">团队用量</h1>
+          <nav class="page-title-tabs" id="pageTitleTabs"><span class="active">团队用量</span><span>我的用量</span></nav>
+          <p id="pageSub" class="page-sub" style="margin-left:12px">最近刷新时间：2026.12.04 11:38</p>
+        </div>
+          <div class="page-actions" id="pageActions"></div>
+        </div>
+        <div id="pageContent"></div>
+      </section>
+      <footer>Demo 数据仅用于页面结构与交互演示，不代表生产真实数据。生产系统必须由后端执行最终权限校验。</footer>
+    </main>
+  </div>
+</div>
+
+<div id="modalMask" class="modal-mask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modalTitle" class="modal-title">详情</h3>
+      <button class="modal-close" id="modalClose">×</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script>
+const state = { space: 'customer', page: 'dashboard', keyword: '' };
+
+const menus = {
+  customer: [
+    { title: '分析', items: [
+      { id: 'dashboard', icon: '📊', label: '团队用量' },
+      { id: 'usage', icon: '📈', label: '用量分析', count: '5' },
+      { id: 'quota', icon: '💳', label: '额度与套餐', count: '5' },
+    ]},
+    { title: '资源管理', items: [
+      { id: 'keys', icon: '🔑', label: 'API Key 管理', count: '12' },
+      { id: 'seats', icon: '👤', label: '席位管理', count: '2' },
+      { id: 'models', icon: '🧠', label: '模型与价格', count: '28' },
+    ]},
+    { title: '治理', items: [
+      { id: 'alerts', icon: '🔔', label: '告警中心', count: '3' },
+      { id: 'audit', icon: '🧾', label: '审计日志' },
+      { id: 'settings', icon: '⚙️', label: '组织设置', count: '5' },
+    ]},
+  ],
+  admin: [
+    { title: '平台运营', items: [
+      { id: 'admin-overview', icon: '🌍', label: '平台总览', count: '3' },
+      { id: 'organizations', icon: '🏢', label: '客户与准入', count: '4' },
+      { id: 'plans', icon: '📦', label: '商业与套餐', count: '3' },
+    ]},
+    { title: '模型与计费', items: [
+      { id: 'pricing', icon: '💰', label: '价格与倍率', count: '3' },
+      { id: 'routing', icon: '🧭', label: '模型与路由', count: '4' },
+      { id: 'billing', icon: '🧮', label: '账务与对账', count: '6' },
+    ]},
+    { title: '治理与发布', items: [
+      { id: 'risk', icon: '🛡️', label: '风控与审计', count: '5' },
+      { id: 'release', icon: '🚀', label: '配置发布', count: '5' },
+    ]},
+  ],
+};
+
+const pages = {
+  dashboard: {
+    title: '团队用量', sub: '最近刷新时间：2026.12.04 11:38',
+    actions: ['导出日报', '调整告警'],
+    render: () => `
+      <div class="meta-line">最近更新时间：2026-12-04 10:49 · 数据范围：本组织</div>
+      <div class="grid cols-3">
+        <div class="card"><div class="card-body">
+          <div class="metric-label">5 小时额度</div>
+          <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px"><span class="metric-value">13%</span><span style="color:#6b7280;font-size:12px">已使用</span></div>
+          <div class="progress" style="margin-top:12px"><span style="width:13%"></span></div>
+          <div style="margin-top:10px;color:#6b7280;font-size:12px">积分 1,990 / 1.5万 · 重置 14:21</div>
+        </div></div>
+        <div class="card"><div class="card-body">
+          <div class="metric-label">周额度</div>
+          <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px"><span class="metric-value">14%</span><span style="color:#6b7280;font-size:12px">已使用</span></div>
+          <div class="progress" style="margin-top:12px"><span style="width:14%"></span></div>
+          <div style="margin-top:10px;color:#6b7280;font-size:12px">积分 9,856 / 6.6万 · 重置 2026-12-10</div>
+        </div></div>
+        <div class="card"><div class="card-body">
+          <div class="metric-label">超额按量付费</div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="metric-value">未开启</span><span class="badge gray">管理员控制</span></div>
+          <div style="margin-top:12px;color:#6b7280;font-size:12px;line-height:20px">开启后超出套餐额度将按刊例价 9 折计费，并受月度消费上限约束。</div>
+        </div></div>
+      </div>
+      <div class="section-title">活跃度</div>
+      <div class="grid cols-3">
+        ${metric('累计活跃用户', '26', '合同席位 42')}
+        ${metric('日活跃用户峰值', '24', '2026-12-02')}
+        ${metric('活跃 API Key', '9', '共 12 个')}
+      </div>
+      <div class="card" style="margin-top:8px">
+        <div class="card-body">
+          <div class="filter-tabs"><button class="active">每日</button><button>每周</button><button>累计</button></div>
+          <div style="margin-top:8px">${heatmap()}</div>
+        </div>
+      </div>
+      <div class="section-title">使用详情</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <div class="filter-tabs"><button>当日</button><button class="active">近7天</button><button>近30天</button></div>
+        <span style="color:#9ca3af;font-size:11.5px">2026-11-28 - 2026-12-04</span>
+      </div>
+      <div class="grid cols-4">
+        ${metric('credits 消耗', '67.14万', '▲ 3%')}
+        ${metric('日均消耗', '9.59万', '▲ 3%')}
+        ${metric('Cache 命中率', '95.9%', '▲ 1%')}
+        ${metric('低延迟调用占比', '55.8%', '▲ 13%')}
+      </div>
+      <div class="card" style="margin-top:8px">
+        <div class="card-body">
+          <div class="filter-tabs"><button class="active">积分消耗</button><button>用量消耗</button><button>模型</button><button>工具</button></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:7px;font-size:11.5px;color:#52616f">
+            <span>消耗总计 · 67.07万</span><span>gpt-4.1 · 30.89万</span><span>claude-4-sonnet · 33.86万</span><span>qwen3-max · 2.33万</span>
+          </div>
+          <div class="bars" style="margin-top:8px">${bars()}</div>
+        </div>
+      </div>
+      <div class="section-title">成员消耗排行</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <div class="filter-tabs"><button>当日</button><button class="active">近7天</button><button>近30天</button></div>
+        <input class="select" style="width:180px" value="" placeholder="搜索成员姓名" />
+        <button class="btn" style="margin-left:auto" onclick="toast('表格下载：Demo 已触发')">下载表格</button>
+      </div>
+      <div class="card">
+        <div class="table-wrap">${table(memberUsage, ['排名', '成员', '套餐状态', 'credits 消耗', 'Tokens 总消耗', '超额用量', '活跃时间', '趋势', '操作'])}</div>
+      </div>
+      <div class="section-title">系统健康</div>
+      <div class="card">
+        <div class="card-body">
+          <div style="display:flex;gap:12px;color:#52616f;font-size:11.5px;margin-bottom:5px"><span>MaxPro 高峰平均 Decode 速度</span><span>Lite 高峰平均 Decode 速度</span></div>
+          ${lineChart()}
+        </div>
+      </div>`
+  },
+  usage: {
+    title: '用量分析', sub: '请求、模型、Key、席位和 token 维度分析',
+    actions: ['导出报表', '保存筛选'],
+    render: () => `
+      <div class="card">
+        <div class="card-body filters">
+          <select class="select"><option>最近 24 小时</option><option>最近 7 天</option><option>本月</option></select>
+          <select class="select"><option>全部模型</option><option>gpt-4.1</option><option>claude-4-sonnet</option></select>
+          <select class="select"><option>全部 Key</option><option>payment-prod</option><option>agent-dev</option></select>
+          <select class="select"><option>全部状态</option><option>成功</option><option>失败</option><option>限流</option></select>
+          <button class="btn ghost" onclick="toast('筛选结果已保存')">保存</button>
+        </div>
+      </div>
+      <div class="grid cols-5" style="margin-top:14px">
+        ${metric('请求次数', '128,432', '▲ 8.4%')}
+        ${metric('input tokens', '82.4M', '▲ 6.1%')}
+        ${metric('output tokens', '24.7M', '▲ 11.2%')}
+        ${metric('credits', '36,842.5', '▲ 12.4%')}
+        ${metric('P95 延迟', '2.84s', '▼ 0.12s')}
+      </div>
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head">请求量趋势</div><div class="card-body">${bars()}</div></div>
+        <div class="card"><div class="card-head">token 类型分布</div><div class="card-body">
+          <ul class="legend">
+            <li><i style="background:#2563eb"></i>Input tokens · 82.4M</li>
+            <li><i style="background:#7c3aed"></i>Output tokens · 24.7M</li>
+            <li><i style="background:#16a34a"></i>Cached tokens · 9.8M</li>
+            <li><i style="background:#d97706"></i>Tool tokens · 2.4M</li>
+          </ul>
+          <div style="height:12px;border-radius:999px;overflow:hidden;display:flex;margin-top:12px">
+            <span style="width:62%;background:#2563eb"></span><span style="width:18%;background:#7c3aed"></span><span style="width:14%;background:#16a34a"></span><span style="width:6%;background:#d97706"></span>
+          </div>
+        </div></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">请求明细<span class="link" onclick="showDetail('request')">详情示例</span></div>
+        <div class="table-wrap">${table(requests, ['时间', 'request_id', 'Key', '模型', '状态', 'tokens', 'credits', '延迟'])}</div>
+      </div>`
+  },
+  quota: {
+    title: '额度与套餐', sub: '余额、周期权益包、席位额度和加油包',
+    actions: ['查看冻结明细', '导出账单'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('总可用 credits', '1,284,900.12', '权益 72% / 加油 18% / 余额 10%')}
+        ${metric('冻结 credits', '8,420.00', '12 个活跃请求')}
+        ${metric('即将到期', '2 个', '3 天内')}
+        ${metric('额度告警', '1 个', '余额低')}
+      </div>
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head">周期权益包</div><div class="table-wrap">${table(entitlements, ['名称', '周期', '额度', '已用', '剩余', '重置时间'])}</div></div>
+        <div class="card"><div class="card-head">加油包</div><div class="table-wrap">${table(boosts, ['名称', 'credits', '剩余', '使用顺序', '失效时间'])}</div></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">冻结明细</div>
+        <div class="table-wrap">${table(freezes, ['冻结 ID', 'request_id', '预扣 credits', 'TTL', '状态', '释放时间'])}</div>
+      </div>`
+  },
+  keys: {
+    title: 'API Key 管理', sub: '创建、轮换、禁用和审计 Key 生命周期',
+    actions: ['创建 Key', '导出列表'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('活跃 Key', '9', '今日调用 12,482 次')}
+        ${metric('禁用 Key', '2', '最近 7 天')}
+        ${metric('今日消耗', '12,482.5', 'credits')}
+        ${metric('额度预警 Key', '1', 'agent-dev')}
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-body filters">
+          <select class="select"><option>全部状态</option><option>启用</option><option>禁用</option></select>
+          <select class="select"><option>全部绑定对象</option><option>组织</option><option>席位</option></select>
+          <input class="select" value="" placeholder="搜索 Key 名称" />
+        </div>
+        <div class="table-wrap">${table(keys, ['名称', '前缀', '状态', '绑定对象', '模型范围', '今日调用', '今日 credits', '操作'])}</div>
+      </div>`
+  },
+  seats: {
+    title: '席位管理', sub: '普通 API 席位与 Coding Plan 多周期席位',
+    actions: ['绑定席位', '导出席位'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('席位总数', '42', '已绑定 38')}
+        ${metric('Coding Plan', '12', '周/月额度叠加')}
+        ${metric('额度预警', '3', '剩余不足 10%')}
+        ${metric('未绑定', '4', '可分配')}
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">席位列表</div>
+        <div class="table-wrap">${table(seats, ['席位', '类型', '绑定人', '状态', '周期额度', '已用', '剩余', '重置时间'])}</div>
+      </div>`
+  },
+  models: {
+    title: '模型与价格', sub: '可用模型、能力、上下文与计费价格',
+    actions: ['复制调用示例', '查看价格版本'],
+    render: () => `
+      <div class="card">
+        <div class="card-body filters">
+          <select class="select"><option>全部能力</option><option>Chat</option><option>Embedding</option></select>
+          <select class="select"><option>全部状态</option><option>可用</option><option>停用</option></select>
+        </div>
+        <div class="table-wrap">${table(models, ['模型', '上下文', '最大输出', '流式', '计费模型', '状态', '价格'])}</div>
+      </div>`
+  },
+  alerts: {
+    title: '告警中心', sub: '额度、性能、安全与席位额度告警',
+    actions: ['创建规则', '批量确认'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('未处理', '3', 'High 1 / Medium 2')}
+        ${metric('今日触发', '12', '恢复 9')}
+        ${metric('通知渠道', '3', '邮件 / Webhook / 飞书')}
+        ${metric('静默规则', '2', '夜间免打扰')}
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">告警列表</div>
+        <div class="table-wrap">${table(alerts, ['级别', '类型', '标题', '对象', '触发时间', '状态', '处理人'])}</div>
+      </div>`
+  },
+  audit: {
+    title: '审计日志', sub: '成员、Key、席位、安全与配置变更审计',
+    actions: ['导出审计'],
+    render: () => `
+      <div class="card">
+        <div class="card-body filters">
+          <select class="select"><option>全部模块</option><option>API Key</option><option>席位</option><option>组织设置</option></select>
+          <select class="select"><option>全部操作人</option><option>Chen Wei</option><option>Liu Yang</option></select>
+          <select class="select"><option>全部结果</option><option>成功</option><option>失败</option></select>
+        </div>
+        <div class="table-wrap">${table(audits, ['时间', '操作人', '角色', '模块', '操作', '对象', '结果'])}</div>
+      </div>`
+  },
+  settings: {
+    title: '组织设置', sub: '基本信息、成员、SSO、安全与通知',
+    actions: ['保存基本信息'],
+    render: () => `
+      <div class="grid cols-2">
+        <div class="card"><div class="card-head">基本信息</div><div class="card-body">
+          <div class="grid cols-2">
+            ${field('组织名称', 'QuantumNous Technology')}
+            ${field('联系邮箱', 'ops@quantumnous.com')}
+            ${field('时区', 'Asia/Shanghai')}
+            ${field('行业', '人工智能')}
+          </div>
+        </div></div>
+        <div class="card"><div class="card-head">安全设置</div><div class="card-body">
+          <div class="grid cols-2">
+            ${field('MFA 策略', '管理员强制')}
+            ${field('会话时长', '8 小时')}
+            ${field('登录失败锁定', '5 次失败锁定 15 分钟')}
+            ${field('IP 白名单', '203.0.113.0/24')}
+          </div>
+        </div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">成员与角色</div><div class="table-wrap">${table(members, ['用户', '邮箱', '角色', 'MFA', '状态', '最近登录'])}</div></div>`
+  },
+  'admin-overview': {
+    title: '平台总览', sub: '实时调用、客户健康、系统健康与容量水位',
+    actions: ['刷新实时数据', '打开监控'],
+    render: () => `
+      <div class="grid cols-5">
+        ${metric('总 QPS', '1,842', '▲ 5.4%')}
+        ${metric('成功率', '99.36%', '▲ 0.02%')}
+        ${metric('P95 延迟', '2.74s', '▼ 0.08s')}
+        ${metric('今日 credits', '482,940', '▲ 9.1%')}
+        ${metric('MQ lag', '1,284', '<span class="warn">恢复中</span>')}
+      </div>
+      <div class="split" style="margin-top:14px">
+        <div class="card"><div class="card-head">实时请求与错误率</div><div class="card-body">${bars()}</div></div>
+        <div class="card"><div class="card-head">系统健康</div><div class="table-wrap">${table(systems, ['组件', '状态', '关键指标', '水位'])}</div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">客户健康排行</div><div class="table-wrap">${table(orgs, ['组织', '套餐', '健康分', '消耗', '错误率', '额度剩余', '风险'])}</div></div>`
+  },
+  organizations: {
+    title: '客户与准入', sub: '组织、合同同步、专线白名单与客户健康',
+    actions: ['创建组织', '导入合同'],
+    render: () => `
+      <div class="card">
+        <div class="card-body filters">
+          <select class="select"><option>全部状态</option><option>正常</option><option>暂停</option></select>
+          <select class="select"><option>全部套餐</option><option>Enterprise Max</option><option>Growth</option></select>
+          <select class="select"><option>全部风险</option><option>High</option><option>Medium</option></select>
+        </div>
+        <div class="table-wrap">${table(orgs, ['组织', '套餐', '状态', '合同', '剩余额度', '本月消耗', '健康分', '风险'])}</div>
+      </div>`
+  },
+  plans: {
+    title: '商业与套餐', sub: '套餐、权益包模板、扣减顺序与溢出策略',
+    actions: ['创建套餐', '创建权益模板'],
+    render: () => `
+      <div class="grid cols-3">
+        ${metric('启用套餐', '8', '覆盖 124 组织')}
+        ${metric('权益模板', '16', '周期/席位/加油包')}
+        ${metric('待审批变更', '3', '价格 2 / 套餐 1')}
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">套餐列表</div><div class="table-wrap">${table(plans, ['套餐', '编码', '计费模式', '权益内容', '组织数', '状态'])}</div></div>
+      <div class="card" style="margin-top:14px"><div class="card-head">权益包模板</div><div class="table-wrap">${table(entitlements, ['名称', '周期', '额度', '已用', '剩余', '重置时间'])}</div></div>`
+  },
+  pricing: {
+    title: '价格与倍率', sub: '模型单价、组织倍率、版本与审批',
+    actions: ['新增价格', '提交审批'],
+    render: () => `
+      <div class="card">
+        <div class="card-body filters">
+          <select class="select"><option>全部模型</option><option>gpt-4.1</option><option>claude-4-sonnet</option></select>
+          <select class="select"><option>生效中</option><option>待生效</option><option>已失效</option></select>
+        </div>
+        <div class="table-wrap">${table(prices, ['模型', 'input / M', 'output / M', 'cached / M', 'tool / M', '生效时间', '状态', '版本'])}</div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">倍率管理</div><div class="table-wrap">${table(ratios, ['类型', '对象', '倍率', '生效时间', '状态'])}</div></div>`
+  },
+  routing: {
+    title: '模型与路由', sub: '模型、渠道、路由策略与灰度规则',
+    actions: ['新增模型', '模拟路由'],
+    render: () => `
+      <div class="grid cols-2">
+        <div class="card"><div class="card-head">模型管理</div><div class="table-wrap">${table(models, ['模型', '上下文', '最大输出', '流式', '计费模型', '状态', '价格'], ['name','context','output','stream','billing','status','price'])}</div></div>
+        <div class="card"><div class="card-head">渠道管理</div><div class="table-wrap">${table(channels, ['渠道', '协议', '区域', '权重', '健康', '成功率', '当前 QPS'])}</div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">路由与灰度</div><div class="table-wrap">${table(routes, ['策略', '模型映射', '优先级', '区域', '灰度比例', '状态'])}</div></div>`
+  },
+  billing: {
+    title: '账务与对账', sub: '扣费流水、冻结、补偿、对账差异与上游账单',
+    actions: ['创建对账任务', '导出流水'],
+    render: () => `
+      <div class="grid cols-5">
+        ${metric('今日实扣', '482,940.25', '▲ 9.1%')}
+        ${metric('冻结中', '28,420.00', '312 个请求')}
+        ${metric('补偿队列', '18', '2 个失败')}
+        ${metric('对账差异', '6', '漏扣 1 / 多扣 1')}
+        ${metric('泄漏冻结', '0', '近 24 小时')}
+      </div>
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head">扣费流水</div><div class="table-wrap">${table(transactions, ['transaction_id', 'request_id', '组织', '实扣', '状态', '入账时间'])}</div></div>
+        <div class="card"><div class="card-head">冻结记录</div><div class="table-wrap">${table(freezes, ['冻结 ID', 'request_id', '预扣', 'TTL', '状态', '释放时间'])}</div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">对账差异</div><div class="table-wrap">${table(differences, ['差异 ID', '类型', '组织', 'request_id', '差异金额', '状态', '处理'])}</div></div>`
+  },
+  risk: {
+    title: '风控与审计', sub: '风险组织、异常调用、管理操作与安全事件',
+    actions: ['标记风险', '导出安全报告'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('风险组织', '4', 'High 1 / Medium 3')}
+        ${metric('异常调用', '18', '近 1 小时')}
+        ${metric('越权尝试', '2', '已阻断')}
+        ${metric('管理审计', '126', '今日')}
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">风险组织</div><div class="table-wrap">${table(riskOrgs, ['组织', '风险等级', '风险原因', '消费增长', '限流命中', '处理状态'])}</div></div>
+      <div class="card" style="margin-top:14px"><div class="card-head">管理操作审计</div><div class="table-wrap">${table(adminAudits, ['时间', '操作人', '角色', '模块', '操作', '对象', '审批', '结果'])}</div></div>`
+  },
+  release: {
+    title: '配置发布', sub: '配置版本、灰度发布、审批与回滚',
+    actions: ['创建版本', '提交审批'],
+    render: () => `
+      <div class="grid cols-4">
+        ${metric('当前版本', 'v2026.12.04-3', '生效 12:00')}
+        ${metric('灰度版本', 'v2026.12.04-4', '10% 流量')}
+        ${metric('待审批', '2', '价格 / 路由')}
+        ${metric('近 30 天回滚', '1', '路由降级规则')}
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head">配置版本</div><div class="table-wrap">${table(releases, ['版本', '范围', '创建人', '审批', '发布', '生效时间', '操作'])}</div></div>
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head">灰度监控</div><div class="card-body">
+          <div class="grid cols-3">
+            ${metric('命中请求', '12,482', '10.2%')}
+            ${metric('错误率', '0.28%', '基线 0.31%')}
+            ${metric('P95', '2.68s', '基线 2.72s')}
+          </div>
+        </div></div>
+        <div class="card"><div class="card-head">审批队列</div><div class="table-wrap">${table(approvals, ['申请', '申请人', '类型', '影响范围', '状态', '审批人'])}</div></div>
+      </div>`
+  },
+};
+
+const models = [
+  { name: 'gpt-4.1', calls: '52,842', credits: '18,420.25', rate: '99.6%', p95: '2.4s', context: '1M', output: '128K', stream: true, billing: 'gpt-4.1', status: ['green','可用'], price: '$2 / $8' },
+  { name: 'claude-4-sonnet', calls: '31,284', credits: '9,842.10', rate: '99.2%', p95: '2.8s', context: '200K', output: '64K', stream: true, billing: 'claude-4-sonnet', status: ['green','可用'], price: '$3 / $15' },
+  { name: 'embedding-3', calls: '18,482', credits: '1,204.00', rate: '99.9%', p95: '0.4s', context: '8K', output: '-', stream: false, billing: 'embedding-3', status: ['green','可用'], price: '$0.1 / M' },
+  { name: 'qwen3-max', calls: '12,482', credits: '3,482.80', rate: '98.4%', p95: '3.1s', context: '256K', output: '32K', stream: true, billing: 'qwen3-max', status: ['orange','灰度'], price: '¥0.02 / K' },
+];
+const requests = [
+  { time: '12:04:18', id: 'req_8f2a91c', key: 'payment-prod', model: 'gpt-4.1', status: ['green','成功'], tokens: '18.4K', credits: '42.5', latency: '2.1s' },
+  { time: '12:03:58', id: 'req_7c19b02', key: 'agent-dev', model: 'claude-4-sonnet', status: ['red','失败'], tokens: '0', credits: '0', latency: '6.8s' },
+  { time: '12:03:44', id: 'req_6a8832f', key: 'payment-prod', model: 'gpt-4.1', status: ['orange','限流'], tokens: '0', credits: '0', latency: '0.02s' },
+  { time: '12:03:12', id: 'req_5d771aa', key: 'search-service', model: 'embedding-3', status: ['green','成功'], tokens: '2.1K', credits: '0.2', latency: '0.3s' },
+  { time: '12:02:58', id: 'req_4a6659d', key: 'coding-plan-a', model: 'qwen3-max', status: ['green','成功'], tokens: '8.7K', credits: '12.4', latency: '3.0s' },
+];
+const entitlements = [
+  { name: 'Enterprise 基础包', cycle: '月', quota: '500,000', used: '360,000', remain: '140,000', reset: '12-31 00:00' },
+  { name: 'Coding Plan 周', cycle: '周', quota: '10,000', used: '9,200', remain: '800', reset: '12-08 00:00' },
+  { name: 'Coding Plan 月', cycle: '月', quota: '40,000', used: '18,000', remain: '22,000', reset: '12-31 00:00' },
+];
+const boosts = [
+  { name: '双12加油包A', credits: '100,000', remain: '80,000', order: '2', expire: '2027-01-31' },
+  { name: '活动加油包B', credits: '50,000', remain: '12,000', order: '3', expire: '2026-12-20' },
+];
+const freezes = [
+  { id: 'fr_9d82aa', request: 'req_8f2a91c', amount: '42.5', ttl: '00:00:22', status: ['blue','正常'], release: '-' },
+  { id: 'fr_8c71ba', request: 'req_7c19b02', amount: '128.0', ttl: '00:00:08', status: ['orange','待确认'], release: '-' },
+  { id: 'fr_7a60cc', request: 'req_6a8832f', amount: '18.0', ttl: '00:00:00', status: ['green','已释放'], release: '12:03:45' },
+];
+const keys = [
+  { name: 'payment-prod', prefix: 'sk-pay', status: ['green','启用'], bind: '组织', scope: '全部模型', calls: '8,412', credits: '18,432.5', actions: '启用 / 轮换' },
+  { name: 'agent-dev', prefix: 'sk-dev', status: ['orange','额度预警'], bind: '席位 A', scope: 'Chat 模型', calls: '2,482', credits: '4,842.0', actions: '禁用 / 设置额度' },
+  { name: 'search-service', prefix: 'sk-src', status: ['green','启用'], bind: '项目 Search', scope: 'Embedding', calls: '1,580', credits: '82.4', actions: '启用 / 轮换' },
+  { name: 'legacy-key', prefix: 'sk-old', status: ['gray','禁用'], bind: '组织', scope: '-', calls: '0', credits: '0', actions: '启用 / 删除' },
+];
+const seats = [
+  { seat: 'Coding Plan A', type: ['purple','Coding'], user: 'Chen Wei', status: ['green','启用'], quota: '10,000 / 40,000', used: '9,200', remain: '800', reset: '12-08' },
+  { seat: 'API 席位 B', type: ['blue','普通'], user: 'Liu Yang', status: ['green','启用'], quota: '公共池', used: '8,420', remain: '公共池', reset: '-' },
+  { seat: 'API 席位 C', type: ['blue','普通'], user: '-', status: ['gray','未绑定'], quota: '独立 20,000', used: '0', remain: '20,000', reset: '12-31' },
+];
+const alerts = [
+  { level: ['red','High'], type: '额度', title: '余额将在 36 小时内耗尽', object: '组织余额', time: '11:42', status: ['orange','待处理'], owner: 'Finance' },
+  { level: ['orange','Medium'], type: '性能', title: 'payment-prod 错误率 3.8%', object: 'API Key', time: '11:18', status: ['orange','处理中'], owner: 'Developer' },
+  { level: ['orange','Warning'], type: '席位', title: 'Coding Plan 周额度剩余 8%', object: 'Coding Plan A', time: '10:04', status: ['gray','已恢复'], owner: 'Seat Owner' },
+];
+const audits = [
+  { time: '12:02', user: 'Chen Wei', role: 'org_admin', module: 'API Key', action: '轮换', object: 'payment-prod', result: ['green','成功'] },
+  { time: '11:48', user: 'Liu Yang', role: 'developer', module: 'Key', action: '创建', object: 'agent-dev', result: ['green','成功'] },
+  { time: '11:30', user: 'Finance Bot', role: 'system', module: '额度', action: '同步余额', object: '余额账户', result: ['green','成功'] },
+  { time: '10:18', user: 'Wang Fang', role: 'org_admin', module: '席位', action: '解绑', object: 'API 席位 C', result: ['orange','需审批'] },
+];
+const members = [
+  { user: 'Chen Wei', email: 'chen@quantumnous.com', role: 'org_admin', mfa: ['green','已开启'], status: ['green','启用'], login: '12:01' },
+  { user: 'Liu Yang', email: 'liu@quantumnous.com', role: 'developer', mfa: ['green','已开启'], status: ['green','启用'], login: '11:56' },
+  { user: 'Wang Fang', email: 'wang@quantumnous.com', role: 'finance', mfa: ['orange','未开启'], status: ['orange','提醒'], login: '10:22' },
+];
+const orgs = [
+  { name: 'QuantumNous', plan: 'Enterprise Max', status: ['green','正常'], contract: '生效中', remain: '1.28M', spend: '368K', score: '92', risk: ['green','低'] },
+  { name: 'Aurora AI', plan: 'Growth', status: ['green','正常'], contract: '生效中', remain: '184K', spend: '96K', score: '78', risk: ['orange','中'] },
+  { name: 'Blue Harbor', plan: 'Enterprise', status: ['orange','观察'], contract: '同步中', remain: '8.2K', spend: '242K', score: '61', risk: ['red','高'] },
+];
+const systems = [
+  { component: 'API 服务', status: ['green','健康'], metric: 'QPS 1,842', level: '48%' },
+  { component: 'Worker', status: ['green','健康'], metric: 'lag 1,284', level: '32%' },
+  { component: 'PostgreSQL', status: ['green','健康'], metric: '连接 180/500', level: '36%' },
+  { component: 'Redis', status: ['green','健康'], metric: 'OPS 42K', level: '58%' },
+  { component: '上游 OpenAI', status: ['orange','降级'], metric: '错误率 1.2%', level: 'N/A' },
+];
+const plans = [
+  { name: 'Enterprise Max', code: 'ENT-MAX', mode: '权益 + 席位 + 余额', benefit: '500K/月 + 42 席位', count: '12', status: ['green','启用'] },
+  { name: 'Growth', code: 'GROWTH', mode: '权益 + 加油包', benefit: '100K/月 + 5 席位', count: '48', status: ['green','启用'] },
+  { name: 'Developer', code: 'DEV', mode: '余额计费', benefit: '按量 + 1 席位', count: '64', status: ['green','启用'] },
+];
+const prices = [
+  { model: 'gpt-4.1', input: '$2.00', output: '$8.00', cached: '$0.20', tool: '$2.00', time: '2026-12-01', status: ['green','生效中'], version: 'pv-128' },
+  { model: 'claude-4-sonnet', input: '$3.00', output: '$15.00', cached: '$0.30', tool: '$3.00', time: '2026-12-01', status: ['green','生效中'], version: 'pv-128' },
+  { model: 'qwen3-max', input: '¥0.02/K', output: '¥0.06/K', cached: '¥0.004/K', tool: '¥0.02/K', time: '2026-12-04', status: ['orange','待审批'], version: 'pv-129' },
+];
+const ratios = [
+  { type: '组织', object: 'QuantumNous', ratio: '0.90', time: '2026-12-01', status: ['green','生效中'] },
+  { type: '套餐', object: 'Enterprise Max', ratio: '0.85', time: '2026-12-01', status: ['green','生效中'] },
+  { type: '模型', object: 'embedding-3', ratio: '0.80', time: '2026-12-04', status: ['orange','待审批'] },
+];
+const channels = [
+  { name: 'openai-primary', protocol: 'OpenAI-compatible', region: 'us-east', weight: '70', health: ['green','健康'], rate: '99.8%', qps: '1,240' },
+  { name: 'openai-backup', protocol: 'OpenAI-compatible', region: 'us-west', weight: '20', health: ['green','健康'], rate: '99.5%', qps: '320' },
+  { name: 'qwen-gray', protocol: 'Qwen Adapter', region: 'cn-north', weight: '10', health: ['orange','灰度'], rate: '98.2%', qps: '182' },
+];
+const routes = [
+  { name: 'chat-default', mapping: 'gpt-4.1 → openai-primary', priority: '1', region: 'global', gray: '10%', status: ['green','生效中'] },
+  { name: 'chat-fallback', mapping: 'gpt-4.1 → openai-backup', priority: '2', region: 'global', gray: '-', status: ['blue','待命'] },
+  { name: 'qwen-gray', mapping: 'qwen3-max → qwen-gray', priority: '1', region: 'cn', gray: '10%', status: ['orange','灰度'] },
+];
+const transactions = [
+  { id: 'tx_9f82aa', request: 'req_8f2a91c', org: 'QuantumNous', amount: '42.5', status: ['green','成功'], time: '12:04' },
+  { id: 'tx_8e71bb', request: 'req_7c19b02', org: 'Aurora AI', amount: '0', status: ['red','失败'], time: '12:03' },
+  { id: 'tx_7d60cc', request: 'req_6a8832f', org: 'Blue Harbor', amount: '0', status: ['orange','补偿中'], time: '12:03' },
+];
+const differences = [
+  { id: 'diff_71', type: ['red','漏扣'], org: 'Blue Harbor', request: 'req_6a8832f', amount: '18.0', status: ['orange','待处理'], action: '补扣' },
+  { id: 'diff_70', type: ['orange','多扣'], org: 'Aurora AI', request: 'req_7c19b02', amount: '12.4', status: ['blue','审批中'], action: '冲正' },
+  { id: 'diff_69', type: ['blue','token不一致'], org: 'QuantumNous', request: 'req_5d771aa', amount: '0.2', status: ['gray','无需处理'], action: '-' },
+];
+const riskOrgs = [
+  { name: 'Blue Harbor', level: ['red','High'], reason: '异常高频 + Coding Plan 滥用', growth: '+420%', hit: '28%', status: ['orange','限制调用'] },
+  { name: 'Aurora AI', level: ['orange','Medium'], reason: '错误率升高', growth: '+80%', hit: '8%', status: ['blue','观察中'] },
+];
+const adminAudits = [
+  { time: '12:02', user: 'Admin Li', role: 'super_admin', module: '配置发布', action: '灰度发布', object: 'pv-129', approval: ['green','已审批'], result: ['green','成功'] },
+  { time: '11:42', user: 'Commercial Zhang', role: 'commercial_admin', module: '价格', action: '修改价格', object: 'qwen3-max', approval: ['blue','审批中'], result: ['orange','待生效'] },
+  { time: '11:18', user: 'Ops Wang', role: 'ops_admin', module: '客户', action: '修改白名单', object: 'Blue Harbor', approval: ['green','已审批'], result: ['green','成功'] },
+];
+const releases = [
+  { version: 'v2026.12.04-3', scope: '价格 / 路由', creator: 'Admin Li', approval: ['green','已审批'], release: ['green','全量'], time: '12:00', action: '回滚' },
+  { version: 'v2026.12.04-4', scope: '路由灰度', creator: 'Ops Wang', approval: ['green','已审批'], release: ['orange','灰度 10%'], time: '12:02', action: '暂停 / 全量' },
+  { version: 'v2026.12.05-1', scope: '价格', creator: 'Commercial Zhang', approval: ['blue','审批中'], release: ['gray','未发布'], time: '待定', action: '提交审批' },
+];
+const approvals = [
+  { name: 'APR-129', user: 'Commercial Zhang', type: '价格变更', scope: 'qwen3-max', status: ['blue','待审批'], approver: 'Finance Director' },
+  { name: 'APR-128', user: 'Ops Wang', type: '路由灰度', scope: '10% 流量', status: ['green','已通过'], approver: 'Tech Director' },
+];
+const memberUsage = [
+  { rank: '1', user: 'Chen Wei', status: ['green','正常'], credits: '5.35万', tokens: '119B', extra: '0', active: '49分钟前', trend: '<span class="up">+10%</span>', action: '详情' },
+  { rank: '2', user: 'Liu Yang', status: ['green','正常'], credits: '6.65万', tokens: '972.36M', extra: '0', active: '49分钟前', trend: '<span class="up">+30%</span>', action: '详情' },
+  { rank: '3', user: 'Wang Fang', status: ['green','正常'], credits: '6.31万', tokens: '662.34M', extra: '0', active: '1小时前', trend: '<span class="up">+200%</span>', action: '详情' },
+  { rank: '4', user: 'Zhao Min', status: ['green','正常'], credits: '6.29万', tokens: '646.01M', extra: '0', active: '1小时前', trend: '<span class="up">+20%</span>', action: '详情' },
+  { rank: '5', user: 'Zhou Tian', status: ['green','正常'], credits: '6.04万', tokens: '468.69M', extra: '0', active: '1小时前', trend: '<span class="down">-30%</span>', action: '详情' },
+  { rank: '6', user: 'Li Ming', status: ['green','正常'], credits: '4.97万', tokens: '533.49M', extra: '0', active: '49分钟前', trend: '<span class="up">+60%</span>', action: '详情' },
+  { rank: '7', user: 'Sun Qiang', status: ['green','正常'], credits: '4.68万', tokens: '319.25M', extra: '0', active: '49分钟前', trend: '<span class="up">+90%</span>', action: '详情' },
+  { rank: '8', user: 'Zhang Nan', status: ['green','正常'], credits: '2.47万', tokens: '195.3M', extra: '0', active: '49分钟前', trend: '<span class="up">+30%</span>', action: '详情' },
+  { rank: '9', user: 'Kang Dong', status: ['green','正常'], credits: '2.44万', tokens: '193.7M', extra: '0', active: '49分钟前', trend: '<span class="down">-50%</span>', action: '详情' },
+  { rank: '10', user: 'Wang Hui', status: ['green','正常'], credits: '2.35万', tokens: '287.49M', extra: '0', active: '49分钟前', trend: '<span class="down">-70%</span>', action: '详情' },
+];
+
+function metric(label, value, trend) {
+  const cls = trend.includes('▲') || trend.includes('基线') ? 'up' : (trend.includes('▼') ? 'down' : '');
+  const style = cls ? '' : 'color:#6b7280';
+  return `<div class="card"><div class="card-body"><div class="metric-label">${label}</div><div class="metric-value">${value}</div><div class="metric-trend ${cls}" style="${style}">${trend}</div></div></div>`;
+}
+function field(label, value) {
+  return `<div class="panel"><div class="metric-label">${label}</div><div style="margin-top:6px;font-weight:650">${value}</div></div>`;
+}
+function badge(item) { return `<span class="badge ${item[0]}">${item[1]}</span>`; }
+function table(rows, headers, keys) {
+  keys = keys || inferKeys(rows);
+  const keyword = state.keyword.trim().toLowerCase();
+  const filtered = keyword ? rows.filter(row => JSON.stringify(row).toLowerCase().includes(keyword)) : rows;
+  if (!filtered.length) return `<div class="empty">没有匹配的数据，请调整筛选条件</div>`;
+  return `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${filtered.map(row => `<tr onclick="showRow(${JSON.stringify(row).replace(/"/g, '&quot;')})">${keys.map(key => `<td>${renderCell(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function inferKeys(rows) { return rows.length ? Object.keys(rows[0]) : []; }
+function renderCell(value) { return Array.isArray(value) ? badge(value) : value; }
+function heatmap() {
+  const levels = Array.from({ length: 336 }, (_, index) => {
+    if (index < 260) return '';
+    const seed = (index * 37) % 10;
+    if (seed > 8) return 'l4';
+    if (seed > 6) return 'l3';
+    if (seed > 4) return 'l2';
+    return seed > 2 ? 'l1' : '';
+  });
+  return `<div class="heatmap">${levels.map(level => `<div class="heat-cell ${level}"></div>`).join('')}</div><div class="heat-labels"><span>1月</span><span>3月</span><span>5月</span><span>7月</span><span>9月</span><span>11月</span><span>12月</span></div>`;
+}
+function lineChart() {
+  const grid = [30, 60, 90, 120, 150].map(value => `<line x1="30" x2="880" y1="${140 - value * .7}" y2="${140 - value * .7}" stroke="#edf0f4" stroke-width="1"></line>`).join('');
+  const labels = ['11-27','11-28','11-29','11-30','12-01','12-02','12-03'].map((label, index) => `<text x="${45 + index * 135}" y="158" fill="#9ca3af" font-size="9">${label}</text>`).join('');
+  const speed = value => 140 - value * .7;
+  return `<svg viewBox="0 0 900 165" style="width:100%;height:auto"><line x1="30" x2="30" y1="20" y2="140" stroke="#e5e7eb"></line>${grid}<path d="M30 ${speed(124)} C180 ${speed(128)},330 ${speed(116)},480 ${speed(122)} S730 ${speed(104)},880 ${speed(112)}" fill="none" stroke="#2563eb" stroke-width="1.6"></path><path d="M30 ${speed(102)} C180 ${speed(105)},330 ${speed(94)},480 ${speed(88)} S730 ${speed(76)},880 ${speed(87)}" fill="none" stroke="#d97706" stroke-width="1.6"></path>${labels}<text x="5" y="20" fill="#9ca3af" font-size="9">150</text><text x="5" y="140" fill="#9ca3af" font-size="9">0</text></svg>`;
+}
+function bars() {
+  const values = [28, 42, 36, 58, 49, 66, 72, 61, 78, 84, 69, 91, 76, 88, 74, 96, 82, 68, 90, 94];
+  return `<div class="bars">${values.map((v, i) => `<div class="stackbar" style="height:${v}%"><i style="height:46%;background:#3b82f6"></i><i style="height:30%;background:#f472b6"></i><i style="height:10%;background:#a5b4fc"></i><i style="height:6%;background:#5eead4"></i><i style="height:${i % 4 === 0 ? 8 : 4}%;background:#e5e7eb"></i></div>`).join('')}</div>`;
+}
+
+function renderSidebar() {
+  const groups = menus[state.space];
+  document.getElementById('sidebar').innerHTML = groups.map(group => `
+    <div class="menu-group">
+      <div class="menu-title">${group.title}</div>
+      ${group.items.map(item => `<button class="menu ${state.page === item.id ? 'active' : ''}" data-page="${item.id}"><span>${item.label}</span><span class="count">${item.count || ''}</span></button>`).join('')}
+    </div>`).join('');
+}
+function renderPage() {
+  const page = pages[state.page];
+  document.getElementById('pageTitle').textContent = page.title;
+  document.getElementById('pageSub').textContent = page.sub;
+  document.getElementById('pageActions').innerHTML = (page.actions || []).map(action =>
+    `<button class="btn ${action === page.actions[0] ? 'primary' : ''}" onclick="toast('${action}：Demo 已触发')">${action}</button>`).join('');
+  document.getElementById('pageContent').innerHTML = page.render();
+}
+function switchSpace(space) {
+  state.space = space;
+  state.page = space === 'customer' ? 'dashboard' : 'admin-overview';
+  document.querySelectorAll('#workspaceSwitch button').forEach(button => button.classList.toggle('active', button.dataset.space === space));
+  renderSidebar();
+  renderPage();
+}
+function showRow(row) {
+  const title = row.name || row.model || row.seat || row.title || row.version || row.id || row.request || row.user || '详情';
+  showDetail(title, row);
+}
+function showDetail(type, row = {}) {
+  const data = row && Object.keys(row).length ? row : {
+    request_id: 'req_8f2a91c', trace_id: 'trc_44d81f2a', status: '成功', model: 'gpt-4.1',
+    api_key: 'payment-prod', seat: '组织公共池', input_tokens: '12,482', output_tokens: '5,924',
+    credits: '42.500000', total_latency: '2.14s', first_token: '420ms', stream: 'true',
+    transaction: 'tx_9f82aa', freeze: 'fr_9d82aa'
+  };
+  document.getElementById('modalTitle').textContent = `${type} 详情`;
+  document.getElementById('modalBody').innerHTML = `<div class="detail-grid">${Object.entries(data).map(([key, value]) => `<div class="panel"><div class="metric-label">${key}</div><div style="margin-top:6px;font-weight:650">${Array.isArray(value) ? value[1] : value}</div></div>`).join('')}</div><div style="margin-top:16px"><div class="metric-label">安全说明</div><div class="panel" style="margin-top:8px">Demo 不展示 API Key 明文、请求体全文和上游渠道密钥。生产系统详情页由后端按角色和组织范围过滤。</div></div>`;
+  document.getElementById('modalMask').classList.add('open');
+}
+function closeModal() { document.getElementById('modalMask').classList.remove('open'); }
+let toastTimer;
+function toast(message) {
+  const existing = document.querySelector('.toast');
+  if (existing) existing.remove();
+  const node = document.createElement('div');
+  node.className = 'toast';
+  node.textContent = message;
+  document.body.appendChild(node);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.remove(), 2400);
+}
+
+document.getElementById('workspaceSwitch').addEventListener('click', event => {
+  const button = event.target.closest('button[data-space]');
+  if (button) switchSpace(button.dataset.space);
+});
+document.getElementById('sidebar').addEventListener('click', event => {
+  const button = event.target.closest('.menu');
+  if (button) { state.page = button.dataset.page; renderSidebar(); renderPage(); }
+});
+document.getElementById('globalSearch').addEventListener('input', event => {
+  state.keyword = event.target.value;
+  renderPage();
+});
+document.getElementById('pageContent').addEventListener('click', event => {
+  const link = event.target.closest('[data-link]');
+  if (link) { state.page = link.dataset.link; renderSidebar(); renderPage(); }
+});
+document.getElementById('modalClose').addEventListener('click', closeModal);
+document.getElementById('modalMask').addEventListener('click', event => { if (event.target.id === 'modalMask') closeModal(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModal(); });
+document.getElementById('alertButton').addEventListener('click', () => { state.page = 'alerts'; state.space = 'customer'; renderSidebar(); renderPage(); });
+
+renderSidebar();
+renderPage();
+</script>
+</body>
+</html>

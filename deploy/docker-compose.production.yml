@@ -1,0 +1,31 @@
+version: "3.9"
+
+services:
+  api:
+    image: business-token-api:${TAG:-latest}
+    environment:
+      APP_ENV: production
+      POSTGRES_URL: ${POSTGRES_URL}
+      REDIS_URL: ${REDIS_URL}
+      MQ_URL: ${MQ_URL}
+      UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL}
+      UPSTREAM_API_KEY: ${UPSTREAM_API_KEY}
+    healthcheck:
+      test: ["CMD", "/app/api", "-help"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      replicas: ${API_REPLICAS:-3}
+      restart_policy: { condition: any }
+  worker:
+    image: business-token-worker:${TAG:-latest}
+    environment:
+      APP_ENV: production
+      POSTGRES_URL: ${POSTGRES_URL}
+      REDIS_URL: ${REDIS_URL}
+      MQ_URL: ${MQ_URL}
+      RECONCILE_INTERVAL: ${RECONCILE_INTERVAL:-1h}
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+      restart_policy: { condition: any }

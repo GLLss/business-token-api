@@ -1,0 +1,913 @@
+package governance
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func NewStore(db *sql.DB) *Store { return &Store{db: db} }
+
+func (s *Store) ModelPrices(ctx context.Context) ([]ModelPrice, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT model,input_credits_per_1k,output_credits_per_1k,status,updated_at
+		FROM model_prices ORDER BY model`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelPrice{}
+	for rows.Next() {
+		item := ModelPrice{}
+		if err := rows.Scan(&item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) FinanceCenter(ctx context.Context, userID int64, from, until time.Time) (FinanceCenter, error) {
+	result := FinanceCenter{Bills: []Bill{}, Orders: []Order{}, Recharges: []Recharge{}}
+	balance := FinanceBalance{}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT cash_credits,grant_credits,frozen_credits FROM balances WHERE user_id=$1`, userID).
+		Scan(&balance.CashCredits, &balance.GrantCredits, &balance.FrozenCredits)
+	if err != nil {
+		return result, err
+	}
+	balance.Total = balance.CashCredits + balance.GrantCredits
+	balance.Available = balance.Total - balance.FrozenCredits
+	result.Balance = balance
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT date_trunc('month',created_at),COALESCE(SUM(credits),0),COUNT(*)
+		FROM ledger_entries WHERE user_id=$1 AND entry_type='debit' AND created_at>=$2 AND created_at<$3
+		GROUP BY 1 ORDER BY 1 DESC`, userID, from, until)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		bill := Bill{}
+		var period time.Time
+		if err := rows.Scan(&period, &bill.Credits, &bill.Requests); err != nil {
+			return result, err
+		}
+		bill.PeriodStart = period.Format("2006-01-02T15:04:05Z07:00")
+		bill.PeriodEnd = period.AddDate(0, 1, 0).Format("2006-01-02T15:04:05Z07:00")
+		result.Bills = append(result.Bills, bill)
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT order_no,amount,status,external_id,paid_at,created_at
+		FROM billing_orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`, userID)
+	if err != nil {
+		return result, err
+	}
+	for rows.Next() {
+		order := Order{}
+		if err := rows.Scan(&order.OrderNo, &order.Amount, &order.Status, &order.ExternalID, &order.PaidAt, &order.CreatedAt); err != nil {
+			return result, err
+		}
+		result.Orders = append(result.Orders, order)
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT order_no,amount,status,sync_status,external_id,synced_at,created_at
+		FROM recharges WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`, userID)
+	if err != nil {
+		return result, err
+	}
+	for rows.Next() {
+		item := Recharge{}
+		if err := rows.Scan(&item.OrderNo, &item.Amount, &item.Status, &item.SyncStatus, &item.ExternalID, &item.SyncedAt, &item.CreatedAt); err != nil {
+			return result, err
+		}
+		result.Recharges = append(result.Recharges, item)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) Analysis(ctx context.Context, userID int64, filter AnalysisFilter) (AnalysisReport, error) {
+	report := AnalysisReport{Dimension: filter.Dimension, Items: []AnalysisItem{}}
+	from, until := normalizeRange(filter.From, filter.Until)
+	report.From = from.Format(time.RFC3339)
+	report.Until = until.Format(time.RFC3339)
+	dimension := "model"
+	switch filter.Dimension {
+	case "api_key":
+		dimension = "api_key_id"
+	case "seat":
+		dimension = "user_id"
+	case "model":
+	default:
+		return report, errors.New("invalid analysis dimension")
+	}
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT COALESCE(CAST(l.%s AS TEXT),''),COUNT(*),COUNT(*) FILTER (WHERE l.status='error'),
+			COALESCE(SUM(l.total_tokens),0),COALESCE(SUM(u.total_tokens),0),COALESCE(AVG(l.latency_ms),0),
+			COUNT(*) FILTER (WHERE l.error LIKE '%%rate limit%%')
+		FROM request_logs l LEFT JOIN usage_events u ON u.request_id=l.request_id
+		WHERE l.user_id=$1 AND l.created_at>=$2 AND l.created_at<$3
+		GROUP BY 1 ORDER BY 4 DESC`, dimension), userID, from, until)
+	if err != nil {
+		return report, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item := AnalysisItem{}
+		if err := rows.Scan(&item.DimensionKey, &item.Requests, &item.ErrorRequests, &item.TotalTokens, &item.Credits, &item.AverageLatencyMS, &item.RateLimitHits); err != nil {
+			return report, err
+		}
+		if item.Requests > 0 {
+			item.ErrorRate = float64(item.ErrorRequests) / float64(item.Requests)
+		}
+		report.Items = append(report.Items, item)
+	}
+	return report, rows.Err()
+}
+
+func (s *Store) ListAlertRules(ctx context.Context, userID int64) ([]AlertRule, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,name,metric,operator,threshold,duration_minutes,enabled,created_at
+		FROM alert_rules WHERE user_id=$1 ORDER BY id DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertRule{}
+	for rows.Next() {
+		item := AlertRule{}
+		if err := rows.Scan(&item.ID, &item.Name, &item.Metric, &item.Operator, &item.Threshold, &item.DurationMinutes, &item.Enabled, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateAlertRule(ctx context.Context, userID int64, rule AlertRule) (AlertRule, error) {
+	if rule.Name == "" || !validMetric(rule.Metric) || !validOperator(rule.Operator) || rule.DurationMinutes <= 0 || rule.Threshold < 0 {
+		return rule, errors.New("invalid alert rule")
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		INSERT INTO alert_rules(user_id,name,metric,operator,threshold,duration_minutes,enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		RETURNING id,created_at`, userID, rule.Name, rule.Metric, rule.Operator, rule.Threshold, rule.DurationMinutes, rule.Enabled).
+		Scan(&rule.ID, &rule.CreatedAt); err != nil {
+		return rule, err
+	}
+	return rule, nil
+}
+
+func (s *Store) UpdateAlertRule(ctx context.Context, userID, ruleID int64, enabled bool) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE alert_rules SET enabled=$3,updated_at=now() WHERE id=$1 AND user_id=$2`, ruleID, userID, enabled)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Store) ListAlertEvents(ctx context.Context, userID int64) ([]AlertEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT e.id,e.rule_id,r.name,e.metric,e.value,e.status,e.triggered_at
+		FROM alert_events e JOIN alert_rules r ON r.id=e.rule_id
+		WHERE e.user_id=$1 ORDER BY e.triggered_at DESC LIMIT 100`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertEvent{}
+	for rows.Next() {
+		item := AlertEvent{}
+		if err := rows.Scan(&item.ID, &item.RuleID, &item.Name, &item.Metric, &item.Value, &item.Status, &item.TriggeredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) EvaluateAlerts(ctx context.Context) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id,r.user_id,r.name,r.metric,r.operator,r.threshold,r.duration_minutes
+		FROM alert_rules r WHERE r.enabled=true AND NOT EXISTS (
+			SELECT 1 FROM alert_events e WHERE e.rule_id=r.id AND e.triggered_at>now()-make_interval(mins=>r.duration_minutes)
+		)`)
+	if err != nil {
+		return 0, err
+	}
+	type pendingRule struct {
+		id, userID             int64
+		name, metric, operator string
+		threshold              float64
+		duration               int
+	}
+	rules := []pendingRule{}
+	for rows.Next() {
+		rule := pendingRule{}
+		if err := rows.Scan(&rule.id, &rule.userID, &rule.name, &rule.metric, &rule.operator, &rule.threshold, &rule.duration); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		rules = append(rules, rule)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	count := 0
+	for _, rule := range rules {
+		value, err := s.metricValue(ctx, rule.userID, rule.metric, rule.duration)
+		if err != nil || !compare(value, rule.operator, rule.threshold) {
+			continue
+		}
+		_, err = s.db.ExecContext(ctx, `
+			WITH event AS (
+				INSERT INTO alert_events(rule_id,user_id,metric,value) VALUES ($1,$2,$3,$4) RETURNING id
+			) INSERT INTO notifications(user_id,title,body)
+			SELECT $2,$5,$6 FROM event`, rule.id, rule.userID, rule.metric, value, "告警触发："+rule.name,
+			fmt.Sprintf("%s 当前值 %.2f，阈值 %.2f", metricName(rule.metric), value, rule.threshold))
+		if err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+func (s *Store) metricValue(ctx context.Context, userID int64, metric string, minutes int) (float64, error) {
+	switch metric {
+	case "credit_usage":
+		var value float64
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_tokens),0) FROM usage_events WHERE user_id=$1 AND created_at>=now()-make_interval(mins=>$2)`, userID, minutes).Scan(&value)
+		return value, err
+	case "error_rate", "latency":
+		query := `SELECT COALESCE(COUNT(*) FILTER (WHERE status='error')::numeric/COUNT(*),0)`
+		if metric == "latency" {
+			query = `SELECT COALESCE(AVG(latency_ms),0)`
+		}
+		var value float64
+		err := s.db.QueryRowContext(ctx, query+` FROM request_logs WHERE user_id=$1 AND created_at>=now()-make_interval(mins=>$2)`, userID, minutes).Scan(&value)
+		return value, err
+	default:
+		var value float64
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)::numeric FROM request_logs WHERE user_id=$1 AND error LIKE '%rate limit%' AND created_at>=now()-make_interval(mins=>$2)`, userID, minutes).Scan(&value)
+		return value, err
+	}
+}
+
+func (s *Store) ListNotifications(ctx context.Context, userID int64) ([]Notification, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,title,body,read_at,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Notification{}
+	for rows.Next() {
+		item := Notification{}
+		if err := rows.Scan(&item.ID, &item.Title, &item.Body, &item.ReadAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) OrgSettings(ctx context.Context, userID int64) (OrgSettings, error) {
+	settings := OrgSettings{IPWhitelist: []string{}}
+	var whitelist string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT mfa_required,ip_whitelist,session_minutes,updated_at FROM org_settings WHERE user_id=$1`, userID).
+		Scan(&settings.MFARequired, &whitelist, &settings.SessionMinutes, &settings.UpdatedAt)
+	if whitelist != "" {
+		settings.IPWhitelist = strings.Split(whitelist, ",")
+	}
+	return settings, err
+}
+
+func (s *Store) UpdateOrgSettings(ctx context.Context, userID int64, settings OrgSettings) (OrgSettings, error) {
+	if settings.SessionMinutes < 5 || settings.SessionMinutes > 10080 || len(settings.IPWhitelist) > 100 {
+		return settings, errors.New("invalid organization settings")
+	}
+	whitelist := strings.Join(settings.IPWhitelist, ",")
+	if err := s.db.QueryRowContext(ctx, `
+		UPDATE org_settings SET mfa_required=$2,ip_whitelist=$3,session_minutes=$4,updated_at=now()
+		WHERE user_id=$1 RETURNING updated_at`, userID, settings.MFARequired, whitelist, settings.SessionMinutes).
+		Scan(&settings.UpdatedAt); err != nil {
+		return settings, err
+	}
+	settings.IPWhitelist = append([]string{}, settings.IPWhitelist...)
+	return settings, nil
+}
+
+func (s *Store) ListMembers(ctx context.Context, userID int64) ([]Member, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.id,u.email,u.display_name,r.role,u.status,u.created_at
+		FROM users u JOIN user_roles r ON r.user_id=u.id
+		ORDER BY u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Member{}
+	for rows.Next() {
+		item := Member{}
+		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Role, &item.Status, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func normalizeRange(from, until time.Time) (time.Time, time.Time) {
+	if until.IsZero() {
+		until = time.Now().UTC()
+	}
+	if from.IsZero() {
+		from = until.AddDate(0, 0, -30)
+	}
+	return from, until
+}
+
+func validMetric(metric string) bool {
+	return metric == "credit_usage" || metric == "error_rate" || metric == "latency" || metric == "rate_limit"
+}
+func validOperator(operator string) bool { return operator == "gt" || operator == "lt" }
+func compare(value float64, operator string, threshold float64) bool {
+	return (operator == "gt" && value > threshold) || (operator == "lt" && value < threshold)
+}
+func metricName(metric string) string {
+	switch metric {
+	case "credit_usage":
+		return "额度消耗"
+	case "error_rate":
+		return "错误率"
+	case "latency":
+		return "平均延迟"
+	default:
+		return "限流命中"
+	}
+}
+
+func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer, error) {
+	query := `
+		SELECT id,name,status,health_score,risk_level,remaining_credits,contract_synced_at,created_at
+		FROM org_customers`
+	args := []any{}
+	if riskLevel == "low" || riskLevel == "medium" || riskLevel == "high" {
+		query += ` WHERE risk_level=$1`
+		args = append(args, riskLevel)
+	}
+	query += ` ORDER BY health_score ASC,id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer{}
+	for rows.Next() {
+		item := Customer{}
+		if err := rows.Scan(&item.ID, &item.Name, &item.Status, &item.HealthScore, &item.RiskLevel, &item.RemainingCredits, &item.ContractSyncedAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerDetail, error) {
+	detail := CustomerDetail{RiskActions: []RiskControl{}, Audits: []AuditActivity{}}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT c.id,c.name,c.status,c.health_score,c.risk_level,c.remaining_credits,c.contract_synced_at,c.created_at
+		FROM org_customers c WHERE c.id=$1`, customerID).
+		Scan(&detail.Customer.ID, &detail.Customer.Name, &detail.Customer.Status, &detail.Customer.HealthScore,
+			&detail.Customer.RiskLevel, &detail.Customer.RemainingCredits, &detail.Customer.ContractSyncedAt, &detail.Customer.CreatedAt)
+	if err != nil {
+		return detail, err
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(p.name,'未订阅'),COUNT(*) FILTER (WHERE k.status='active'),COUNT(s.id)
+		FROM org_customers c
+		LEFT JOIN user_subscriptions us ON us.user_id=c.owner_user_id AND us.status='active'
+		LEFT JOIN plans p ON p.id=us.plan_id
+		LEFT JOIN api_keys k ON k.user_id=c.owner_user_id
+		LEFT JOIN seats s ON s.user_id=c.owner_user_id
+		WHERE c.id=$1 GROUP BY p.name`, customerID).
+		Scan(&detail.Plan, &detail.ActiveKeys, &detail.Seats); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return detail, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,customer_id,rule_name,action,status,reason,created_at
+		FROM risk_controls WHERE customer_id=$1 ORDER BY created_at DESC`, customerID)
+	if err != nil {
+		return detail, err
+	}
+	for rows.Next() {
+		item := RiskControl{}
+		if err := rows.Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
+			rows.Close()
+			return detail, err
+		}
+		detail.RiskActions = append(detail.RiskActions, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return detail, err
+	}
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT resource_type,resource_id,action,created_at FROM operation_audits
+		WHERE target_user_id=(SELECT owner_user_id FROM org_customers WHERE id=$1)
+		ORDER BY created_at DESC LIMIT 20`, customerID)
+	if err != nil {
+		return detail, err
+	}
+	for rows.Next() {
+		item := AuditActivity{}
+		if err := rows.Scan(&item.ResourceType, &item.ResourceID, &item.Action, &item.CreatedAt); err != nil {
+			rows.Close()
+			return detail, err
+		}
+		detail.Audits = append(detail.Audits, item)
+	}
+	return detail, rows.Err()
+}
+
+func (s *Store) ListPlanCatalog(ctx context.Context) ([]PlanCatalog, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT p.id,p.code,p.name,p.status,p.price_credits,p.overflow_policy,
+			array_agg(DISTINCT pe.period_type) FILTER (WHERE pe.period_type IS NOT NULL)
+		FROM plans p LEFT JOIN plan_entitlements pe ON pe.plan_id=p.id
+		GROUP BY p.id ORDER BY p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlanCatalog{}
+	for rows.Next() {
+		item := PlanCatalog{}
+		var entitlements string
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Status, &item.PriceCredits, &item.OverflowPolicy, &entitlements); err != nil {
+			return nil, err
+		}
+		item.Entitlements = []string{}
+		if trimmed := strings.Trim(entitlements, "{}"); trimmed != "" {
+			item.Entitlements = strings.Split(trimmed, ",")
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreatePriceVersion(ctx context.Context, userID int64, model string, inputCredits, outputCredits int64, reason string) (PriceVersion, error) {
+	item := PriceVersion{}
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO price_versions(model,input_credits_per_1k,output_credits_per_1k,reason,created_by)
+		VALUES($1,$2,$3,$4,$5)
+		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,created_at`,
+		model, inputCredits, outputCredits, reason, userID).
+		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.CreatedAt)
+	return item, err
+}
+
+func (s *Store) ListPriceVersions(ctx context.Context, model string) ([]PriceVersion, error) {
+	query := `SELECT id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at FROM price_versions`
+	args := []any{}
+	if model != "" {
+		query += ` WHERE model=$1`
+		args = append(args, model)
+	}
+	query += ` ORDER BY created_at DESC,id DESC LIMIT 100`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PriceVersion{}
+	for rows.Next() {
+		item := PriceVersion{}
+		if err := rows.Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ApprovePriceVersion(ctx context.Context, versionID, approverID int64) (PriceVersion, error) {
+	item := PriceVersion{}
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE price_versions SET status='approved',approved_by=$2,approved_at=now()
+		WHERE id=$1 AND status='draft' AND created_by<>$2
+		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at`,
+		versionID, approverID).
+		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
+	return item, err
+}
+
+func (s *Store) PublishPriceVersion(ctx context.Context, versionID int64) (PriceVersion, error) {
+	item := PriceVersion{}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `
+		UPDATE price_versions SET status='published',published_at=now()
+		WHERE id=$1 AND status='approved'
+		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at`,
+		versionID).
+		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
+	if err != nil {
+		return item, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE model_prices SET input_credits_per_1k=$2,output_credits_per_1k=$3,status='active',updated_at=now()
+		WHERE model=$1`, item.Model, item.InputCreditsPer1K, item.OutputCreditsPer1K); err != nil {
+		return item, err
+	}
+	return item, tx.Commit()
+}
+
+func (s *Store) ListChannels(ctx context.Context) ([]ModelChannel, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,name,base_url,status,weight,p95_latency_ms,error_rate,created_at
+		FROM model_channels ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelChannel{}
+	for rows.Next() {
+		item := ModelChannel{}
+		if err := rows.Scan(&item.ID, &item.Name, &item.BaseURL, &item.Status, &item.Weight, &item.P95LatencyMS, &item.ErrorRate, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ListRoutingRules(ctx context.Context) ([]RoutingRule, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,name,model,channel_id,org_scope,region_scope,key_scope,traffic_percent,enabled,created_at
+		FROM routing_rules ORDER BY id DESC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutingRule{}
+	for rows.Next() {
+		item := RoutingRule{}
+		if err := rows.Scan(&item.ID, &item.Name, &item.Model, &item.ChannelID, &item.OrgScope, &item.RegionScope, &item.KeyScope, &item.TrafficPercent, &item.Enabled, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateConfigVersion(ctx context.Context, userID int64, name string, payload any) (ConfigVersion, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return ConfigVersion{}, err
+	}
+	item := ConfigVersion{}
+	var payloadBytes, snapshotBytes []byte
+	err = s.db.QueryRowContext(ctx, `
+		INSERT INTO config_versions(name,payload,snapshot,created_by)
+		VALUES($1,$2,$2,$3)
+		RETURNING id,name,payload,snapshot,status,effective_at,released_at,approved_at,created_at`,
+		name, encoded, userID).
+		Scan(&item.ID, &item.Name, &payloadBytes, &snapshotBytes, &item.Status, &item.EffectiveAt, &item.ReleasedAt, &item.ApprovedAt, &item.CreatedAt)
+	if err == nil {
+		item.Payload, item.Snapshot, err = decodeJSONColumns(payloadBytes, snapshotBytes)
+	}
+	return item, err
+}
+
+func (s *Store) ListConfigVersions(ctx context.Context) ([]ConfigVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,name,payload,snapshot,status,effective_at,released_at,approved_at,created_at
+		FROM config_versions ORDER BY created_at DESC,id DESC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConfigVersion{}
+	for rows.Next() {
+		item := ConfigVersion{}
+		var payloadBytes, snapshotBytes []byte
+		if err := rows.Scan(&item.ID, &item.Name, &payloadBytes, &snapshotBytes, &item.Status, &item.EffectiveAt, &item.ReleasedAt, &item.ApprovedAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		item.Payload, item.Snapshot, err = decodeJSONColumns(payloadBytes, snapshotBytes)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ApproveConfigVersion(ctx context.Context, versionID, approverID int64) (ConfigVersion, error) {
+	item := ConfigVersion{}
+	var payloadBytes, snapshotBytes []byte
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE config_versions SET status='approved',approved_by=$2,approved_at=now()
+		WHERE id=$1 AND status='draft' AND created_by<>$2
+		RETURNING id,name,payload,snapshot,status,effective_at,released_at,approved_at,created_at`,
+		versionID, approverID).
+		Scan(&item.ID, &item.Name, &payloadBytes, &snapshotBytes, &item.Status, &item.EffectiveAt, &item.ReleasedAt, &item.ApprovedAt, &item.CreatedAt)
+	if err == nil {
+		item.Payload, item.Snapshot, err = decodeJSONColumns(payloadBytes, snapshotBytes)
+	}
+	return item, err
+}
+
+func (s *Store) ReleaseConfigVersion(ctx context.Context, versionID int64, effectiveAt *time.Time) (ConfigVersion, error) {
+	item := ConfigVersion{}
+	var payloadBytes, snapshotBytes []byte
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE config_versions SET status='released',released_at=now(),effective_at=COALESCE($2,now())
+		WHERE id=$1 AND status='approved'
+		RETURNING id,name,payload,snapshot,status,effective_at,released_at,approved_at,created_at`,
+		versionID, effectiveAt).
+		Scan(&item.ID, &item.Name, &payloadBytes, &snapshotBytes, &item.Status, &item.EffectiveAt, &item.ReleasedAt, &item.ApprovedAt, &item.CreatedAt)
+	if err == nil {
+		item.Payload, item.Snapshot, err = decodeJSONColumns(payloadBytes, snapshotBytes)
+	}
+	return item, err
+}
+
+func (s *Store) RollbackConfigVersion(ctx context.Context, versionID int64) (ConfigVersion, error) {
+	item := ConfigVersion{}
+	var payloadBytes, snapshotBytes []byte
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE config_versions SET status='rolled_back'
+		WHERE id=$1 AND status='released'
+		RETURNING id,name,payload,snapshot,status,effective_at,released_at,approved_at,created_at`,
+		versionID).
+		Scan(&item.ID, &item.Name, &payloadBytes, &snapshotBytes, &item.Status, &item.EffectiveAt, &item.ReleasedAt, &item.ApprovedAt, &item.CreatedAt)
+	if err == nil {
+		item.Payload, item.Snapshot, err = decodeJSONColumns(payloadBytes, snapshotBytes)
+	}
+	return item, err
+}
+
+func decodeJSONColumns(payloadBytes, snapshotBytes []byte) (any, any, error) {
+	var payload, snapshot any
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+		return nil, nil, err
+	}
+	return payload, snapshot, nil
+}
+
+func (s *Store) ListReconciliationRuns(ctx context.Context) ([]ReconciliationRun, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,period_start,period_end,status,total_records,difference_count,run_at
+		FROM reconciliation_runs ORDER BY run_at DESC LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReconciliationRun{}
+	for rows.Next() {
+		item := ReconciliationRun{}
+		if err := rows.Scan(&item.ID, &item.PeriodStart, &item.PeriodEnd, &item.Status, &item.TotalRecords, &item.DifferenceCount, &item.RunAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateReconciliationRun(ctx context.Context, from, until time.Time) (ReconciliationRun, error) {
+	if !from.Before(until) {
+		return ReconciliationRun{}, errors.New("invalid reconciliation range")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ReconciliationRun{}, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM request_logs WHERE created_at>=$1 AND created_at<$2`, from, until).Scan(&total); err != nil {
+		return ReconciliationRun{}, err
+	}
+	item := ReconciliationRun{PeriodStart: from, PeriodEnd: until, Status: "completed", TotalRecords: total}
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO reconciliation_runs(period_start,period_end,status,total_records)
+		VALUES($1,$2,'completed',$3) RETURNING id,run_at`, from, until, total).
+		Scan(&item.ID, &item.RunAt); err != nil {
+		return item, err
+	}
+	statements := []struct {
+		differenceType string
+		query          string
+	}{
+		{"missing_usage", `
+			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
+			SELECT $1,l.user_id,l.request_id,'missing_usage',0 FROM request_logs l
+			LEFT JOIN usage_events u ON u.request_id=l.request_id
+			WHERE l.created_at>=$2 AND l.created_at<$3 AND l.status='success' AND u.id IS NULL`},
+		{"missing_billing", `
+			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
+			SELECT $1,u.user_id,u.request_id,'missing_billing',0 FROM usage_events u
+			WHERE u.created_at>=$2 AND u.created_at<$3 AND u.status='settled' AND NOT EXISTS (
+				SELECT 1 FROM ledger_entries le WHERE le.event_id=u.event_id AND le.entry_type='debit')`},
+		{"frozen_leak", `
+			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
+			SELECT $1,f.user_id,f.request_id,'frozen_leak',f.credits FROM frozen_reservations f
+			WHERE f.created_at>=$2 AND f.created_at<$3 AND f.status='held' AND f.expires_at<now()`},
+	}
+	for _, statement := range statements {
+		result, err := tx.ExecContext(ctx, statement.query, item.ID, from, until)
+		if err != nil {
+			return item, err
+		}
+		affected, _ := result.RowsAffected()
+		item.DifferenceCount += int(affected)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE reconciliation_runs SET difference_count=$2 WHERE id=$1`, item.ID, item.DifferenceCount); err != nil {
+		return item, err
+	}
+	return item, tx.Commit()
+}
+
+func (s *Store) ListReconciliationDifferences(ctx context.Context, runID int64) ([]ReconciliationDifference, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,run_id,user_id,request_id,difference_type,amount,status,resolved_at,created_at
+		FROM reconciliation_differences WHERE run_id=$1 ORDER BY created_at DESC,id DESC LIMIT 200`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReconciliationDifference{}
+	for rows.Next() {
+		item := ReconciliationDifference{}
+		if err := rows.Scan(&item.ID, &item.RunID, &item.UserID, &item.RequestID, &item.DifferenceType, &item.Amount, &item.Status, &item.ResolvedAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ApproveReconciliationDifference(ctx context.Context, differenceID, approverID int64, reason string) error {
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO reconciliation_approvals(difference_id,approved_by,reason)
+		VALUES($1,$2,$3)`, differenceID, approverID, reason)
+	if err != nil {
+		return err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Store) ResolveReconciliationDifference(ctx context.Context, differenceID, resolverID int64, resolution string) (ReconciliationDifference, error) {
+	if resolution != "auto_fixed" && resolution != "manual_confirmed" {
+		return ReconciliationDifference{}, errors.New("invalid resolution")
+	}
+	item := ReconciliationDifference{}
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE reconciliation_differences SET status=$2,resolved_at=now(),resolved_by=$3
+		WHERE id=$1 AND status='open'
+		RETURNING id,run_id,user_id,request_id,difference_type,amount,status,resolved_at,created_at`,
+		differenceID, resolution, resolverID).
+		Scan(&item.ID, &item.RunID, &item.UserID, &item.RequestID, &item.DifferenceType, &item.Amount, &item.Status, &item.ResolvedAt, &item.CreatedAt)
+	return item, err
+}
+
+func (s *Store) ReverseReconciliationDifference(ctx context.Context, differenceID, actorID int64) (ReconciliationDifference, error) {
+	item := ReconciliationDifference{}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `
+		SELECT id,run_id,user_id,request_id,difference_type,amount FROM reconciliation_differences
+		WHERE id=$1 AND status='open' FOR UPDATE`, differenceID).
+		Scan(&item.ID, &item.RunID, &item.UserID, &item.RequestID, &item.DifferenceType, &item.Amount)
+	if err != nil {
+		return item, err
+	}
+	var approved int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM reconciliation_approvals WHERE difference_id=$1`, differenceID).Scan(&approved); err != nil {
+		return item, err
+	}
+	if approved == 0 {
+		return item, errors.New("reversal approval required")
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO compensation_tasks(event_id,operation,reason,status,completed_at)
+		VALUES($1,'reversal',$2,'completed',now())`,
+		fmt.Sprintf("reconciliation-%d", differenceID), "reconciliation difference reversal"); err != nil {
+		return item, err
+	}
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE reconciliation_differences SET status='reversed',resolved_at=now(),resolved_by=$2
+		WHERE id=$1 RETURNING created_at`, differenceID, actorID).Scan(&item.CreatedAt); err != nil {
+		return item, err
+	}
+	item.Status = "reversed"
+	item.ResolvedAt = &time.Time{}
+	if err := tx.QueryRowContext(ctx, `SELECT resolved_at FROM reconciliation_differences WHERE id=$1`, differenceID).Scan(item.ResolvedAt); err != nil {
+		return item, err
+	}
+	return item, tx.Commit()
+}
+
+func (s *Store) ListRiskControls(ctx context.Context) ([]RiskControl, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,customer_id,rule_name,action,status,reason,created_at
+		FROM risk_controls ORDER BY created_at DESC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RiskControl{}
+	for rows.Next() {
+		item := RiskControl{}
+		if err := rows.Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ApplyRiskControl(ctx context.Context, customerID int64, ruleName, action, reason string, actorID int64) (RiskControl, error) {
+	item := RiskControl{}
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO risk_controls(customer_id,rule_name,action,reason,actor_user_id)
+		VALUES($1,$2,$3,$4,$5)
+		RETURNING id,customer_id,rule_name,action,status,reason,created_at`,
+		customerID, ruleName, action, reason, actorID).
+		Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt)
+	return item, err
+}
+
+func (s *Store) RemoveRiskControl(ctx context.Context, controlID int64) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE risk_controls SET status='removed' WHERE id=$1 AND status='active'`, controlID)
+	if err != nil {
+		return err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Store) OperationsMetrics(ctx context.Context, from time.Time) (OperationsMetrics, error) {
+	metrics := OperationsMetrics{}
+	var successCount int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*),COUNT(*) FILTER (WHERE status='success'),
+			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms),0),
+			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_latency_ms),0),
+			COUNT(*) FILTER (WHERE error LIKE '%rate limit%')
+		FROM request_logs WHERE created_at>=$1`, from).
+		Scan(&metrics.Requests, &successCount, &metrics.P95LatencyMS, &metrics.FirstTokenP95MS, &metrics.RateLimitHits)
+	if err != nil {
+		return metrics, err
+	}
+	metrics.ErrorRequests = metrics.Requests - successCount
+	if metrics.Requests > 0 {
+		metrics.SuccessRate = float64(successCount) / float64(metrics.Requests)
+		metrics.QPS = float64(metrics.Requests) / max(time.Since(from).Seconds(), 1)
+	} else {
+		metrics.QPS, metrics.SuccessRate = 0, 1
+	}
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_events WHERE status='pending'`).Scan(&metrics.BillingPending)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_outbox WHERE published_at IS NULL`).Scan(&metrics.MQLag)
+	return metrics, nil
+}

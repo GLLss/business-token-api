@@ -1,0 +1,8 @@
+.DS_Store
+.idea/
+bin/
+api
+worker
+web/node_modules/
+web/dist/
+coverage/
