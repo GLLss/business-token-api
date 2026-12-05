@@ -4,8 +4,10 @@ import "testing"
 
 func TestRolePermissionMatrix(t *testing.T) {
 	allowed := map[string][]string{
-		RoleAdmin: {"apikey:write", "member:write", "project:write", "finance:read", "analysis:read", "alert:write", "audit:read", "settings:write"},
-		RoleUser:  {"usage:read", "apikey:write", "billing:read", "analysis:read", "alert:write"},
+		RoleUser:            {"usage:read", "apikey:write", "billing:read", "analysis:read", "alert:write", "member:read", "settings:read", "settings:write"},
+		RoleOpsSuperAdmin:   {"operations:read", "operations:model:write", "operations:user:manage", "operations:finance:approve"},
+		RoleOpsAdmin:        {"operations:read", "operations:model:write", "operations:release:write", "operations:user:status"},
+		RoleOpsFinanceAdmin: {"operations:read", "operations:price:approve", "operations:finance:write"},
 	}
 	for role, permissions := range allowed {
 		for _, permission := range permissions {
@@ -21,8 +23,10 @@ func TestRolePermissionMatrixDenies(t *testing.T) {
 		{RoleUser, "member:write"},
 		{RoleUser, "finance:read"},
 		{RoleUser, "audit:read"},
-		{RoleUser, "settings:write"},
 		{RoleUser, "usage:team"},
+		{RoleOpsAdmin, "operations:user:manage"},
+		{RoleOpsFinanceAdmin, "operations:model:write"},
+		{RoleUser, "operations:read"},
 	}
 	for _, test := range denied {
 		if HasPermission(test[0], test[1]) {
@@ -32,18 +36,18 @@ func TestRolePermissionMatrixDenies(t *testing.T) {
 }
 
 func TestFeatureMenus(t *testing.T) {
-	adminMenus := Menus(RoleAdmin)
+	userMenus := Menus(RoleUser)
 	expected := []string{
-		"/console/finance-center", "/console/analysis", "/console/model-prices",
-		"/console/alerts", "/console/audit-logs", "/console/settings",
+		"/console/overview", "/console/analysis", "/console/api-keys",
+		"/console/model-prices", "/console/alerts",
 	}
 	for _, path := range expected {
-		if !containsMenu(adminMenus, path) {
-			t.Fatalf("expected admin menu %s", path)
+		if !containsMenu(userMenus, path) {
+			t.Fatalf("expected user menu %s", path)
 		}
 	}
-	if containsMenu(Menus(RoleUser), "/console/finance-center") {
-		t.Fatal("user must not see finance center")
+	if containsMenu(userMenus, "/console/settings") {
+		t.Fatal("user must not see settings without organization context")
 	}
 }
 
@@ -57,9 +61,19 @@ func containsMenu(menus []Menu, path string) bool {
 }
 
 func TestMenusFollowRole(t *testing.T) {
-	for _, role := range []string{RoleAdmin, RoleUser} {
+	for _, role := range []string{RoleUser, RoleOpsSuperAdmin, RoleOpsAdmin, RoleOpsFinanceAdmin} {
 		if len(Menus(role)) == 0 {
 			t.Fatalf("expected menus for %s", role)
+		}
+	}
+}
+
+func TestOpsMenusStayInsideOpsWorkspace(t *testing.T) {
+	for _, role := range []string{RoleOpsSuperAdmin, RoleOpsAdmin, RoleOpsFinanceAdmin} {
+		for _, menu := range Menus(role) {
+			if len(menu.Path) < 4 || menu.Path[:4] != "/ops" {
+				t.Fatalf("expected %s menu %s to stay in /ops", role, menu.Path)
+			}
 		}
 	}
 }

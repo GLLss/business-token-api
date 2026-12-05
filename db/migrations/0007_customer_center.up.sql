@@ -82,15 +82,6 @@ CREATE TABLE notifications (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE org_settings (
-    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    mfa_required BOOLEAN NOT NULL DEFAULT false,
-    ip_whitelist TEXT NOT NULL DEFAULT '',
-    session_minutes INTEGER NOT NULL DEFAULT 1440 CHECK (session_minutes BETWEEN 5 AND 10080),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-INSERT INTO org_settings(user_id) SELECT id FROM users;
 
 CREATE INDEX alert_rules_user_idx ON alert_rules(user_id, enabled);
 CREATE INDEX alert_events_user_idx ON alert_events(user_id, triggered_at DESC);

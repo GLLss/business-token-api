@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import AppShell from './components/AppShell';
 import Dashboard from './pages/Dashboard';
@@ -15,7 +15,7 @@ import ModelPrices from './pages/ModelPrices';
 import Alerts from './pages/Alerts';
 import AuditLogs from './pages/AuditLogs';
 import OrgSettings from './pages/OrgSettings';
-import { OpsConfigs, OpsCustomers, OpsObservability, OpsPlans, OpsPrices, OpsReconciliation, OpsRisk, OpsRouting } from './pages/Operations';
+import OpsWorkspace from './ops/OpsWorkspace';
 
 export default function App() {
   return (
@@ -27,12 +27,36 @@ export default function App() {
 
 function AppRoutes() {
   const { session, loading, logout } = useAuth();
+  const location = useLocation();
   if (loading) return <main className="login-page"><p className="muted">加载会话...</p></main>;
-  if (!session) return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace />} /></Routes>;
+
+  if (!session) {
+    const requestedOpsEntry = location.pathname.startsWith('/ops') || location.pathname.startsWith('/admin');
+    return (
+      <Routes>
+        <Route path="/admin/login" element={<Login mode="ops" />} />
+        <Route path="/login" element={<Login mode="customer" />} />
+        <Route path="*" element={<Navigate to={requestedOpsEntry ? '/admin/login' : '/login'} replace />} />
+      </Routes>
+    );
+  }
+
+  if (session.role.startsWith('ops_')) {
+    return (
+      <Routes>
+        <Route path="/admin/login" element={<Navigate to="/ops/overview" replace />} />
+        <Route path="/login" element={<Navigate to="/ops/overview" replace />} />
+        <Route path="/ops/*" element={<OpsWorkspace />} />
+        <Route path="*" element={<Navigate to="/ops/overview" replace />} />
+      </Routes>
+    );
+  }
+
   return (
     <AppShell session={session} onLogout={logout}>
       <Routes>
         <Route path="/login" element={<Navigate to="/console/overview" replace />} />
+        <Route path="/admin/login" element={<Navigate to="/console/overview" replace />} />
         <Route path="/" element={<Navigate to="/console/overview" replace />} />
         <Route path="/console/overview" element={<Dashboard />} />
         <Route path="/console/api-keys" element={<APIKeys />} />
@@ -47,14 +71,7 @@ function AppRoutes() {
         <Route path="/console/alerts" element={<Alerts />} />
         <Route path="/console/audit-logs" element={<AuditLogs />} />
         <Route path="/console/settings" element={<OrgSettings />} />
-        <Route path="/console/ops/customers" element={<OpsCustomers />} />
-        <Route path="/console/ops/plans" element={<OpsPlans />} />
-        <Route path="/console/ops/prices" element={<OpsPrices />} />
-        <Route path="/console/ops/routing" element={<OpsRouting />} />
-        <Route path="/console/ops/configs" element={<OpsConfigs />} />
-        <Route path="/console/ops/reconciliation" element={<OpsReconciliation />} />
-        <Route path="/console/ops/risk" element={<OpsRisk />} />
-        <Route path="/console/ops/observability" element={<OpsObservability />} />
+        <Route path="*" element={<Navigate to="/console/overview" replace />} />
       </Routes>
     </AppShell>
   );

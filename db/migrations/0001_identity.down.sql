@@ -1,7 +1,5 @@
 DROP TABLE IF EXISTS api_keys;
+DROP TABLE IF EXISTS internal_sessions;
 DROP TABLE IF EXISTS sessions;
-DROP TABLE IF EXISTS memberships;
-DROP TABLE IF EXISTS projects;
-DROP TABLE IF EXISTS organizations;
-DROP TABLE IF EXISTS user_roles;
+DROP TABLE IF EXISTS internal_users;
 DROP TABLE IF EXISTS users;

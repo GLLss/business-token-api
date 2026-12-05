@@ -1,19 +1,33 @@
 package identity
 
 const (
-	RoleAdmin = "admin"
-	RoleUser  = "user"
+	RoleUser            = "user"
+	RoleOpsSuperAdmin   = "ops_super_admin"
+	RoleOpsAdmin        = "ops_admin"
+	RoleOpsFinanceAdmin = "ops_finance_admin"
 )
 
 var rolePermissions = map[string]map[string]bool{
-	RoleAdmin: allPermissions(),
 	RoleUser: permissionSet(
 		"usage:read", "apikey:read", "apikey:write", "billing:read", "analysis:read", "alert:read", "alert:write",
+		"member:read", "settings:read", "settings:write",
+	),
+	RoleOpsSuperAdmin: allOperationsPermissions(),
+	RoleOpsAdmin: permissionSet(
+		"operations:read", "operations:customer:write", "operations:price:read",
+		"operations:price:submit", "operations:price:approve", "operations:price:publish", "operations:release:read", "operations:release:write",
+		"operations:release:approve", "operations:model:read", "operations:model:write",
+		"operations:risk:write", "operations:audit:read", "operations:user:read",
+		"operations:user:status", "member:read",
+	),
+	RoleOpsFinanceAdmin: permissionSet(
+		"operations:read", "operations:price:read", "operations:price:approve",
+		"operations:price:publish", "operations:finance:read", "operations:finance:write",
+		"operations:finance:approve", "operations:audit:read",
 	),
 }
 
 var roleMenus = map[string][]Menu{
-	RoleAdmin: adminMenus(),
 	RoleUser: {
 		{Title: "我的用量", Path: "/console/overview"},
 		{Title: "深度分析", Path: "/console/analysis"},
@@ -22,6 +36,14 @@ var roleMenus = map[string][]Menu{
 		{Title: "API Key", Path: "/console/api-keys"},
 		{Title: "模型与价格", Path: "/console/model-prices"},
 		{Title: "告警中心", Path: "/console/alerts"},
+	},
+	RoleOpsSuperAdmin: opsMenus(true),
+	RoleOpsAdmin:      opsMenus(true),
+	RoleOpsFinanceAdmin: {
+		{Title: "运营概览", Path: "/ops/overview"},
+		{Title: "客户管理", Path: "/ops/organizations"},
+		{Title: "审计日志", Path: "/ops/audit"},
+		{Title: "财务与对账", Path: "/ops/finance"},
 	},
 }
 
@@ -46,27 +68,30 @@ func permissionSet(permissions ...string) map[string]bool {
 	return result
 }
 
-func allPermissions() map[string]bool {
+func allOperationsPermissions() map[string]bool {
 	return permissionSet(
-		"usage:read", "usage:team", "apikey:read", "apikey:write", "member:read", "member:write",
-		"project:read", "project:write", "finance:read", "billing:read", "analysis:read",
-		"alert:read", "alert:write", "audit:read", "settings:read", "settings:write",
+		"operations:read", "operations:manage", "operations:customer:write",
+		"operations:price:read", "operations:price:submit", "operations:price:approve",
+		"operations:price:publish", "operations:release:read", "operations:release:write",
+		"operations:release:approve", "operations:model:read", "operations:model:write",
+		"operations:finance:read", "operations:finance:write", "operations:finance:approve",
+		"operations:risk:write", "operations:audit:read", "operations:user:read",
+		"operations:user:status", "operations:user:manage",
 	)
 }
 
-func adminMenus() []Menu {
-	return []Menu{
-		{Title: "团队用量", Path: "/console/overview"},
-		{Title: "深度分析", Path: "/console/analysis"},
-		{Title: "额度与套餐", Path: "/console/plans"},
-		{Title: "请求明细", Path: "/console/request-logs"},
-		{Title: "系统健康", Path: "/console/system-health"},
-		{Title: "API Key", Path: "/console/api-keys"},
-		{Title: "财务总览", Path: "/console/finance"},
-		{Title: "财务中心", Path: "/console/finance-center"},
-		{Title: "模型与价格", Path: "/console/model-prices"},
-		{Title: "告警中心", Path: "/console/alerts"},
-		{Title: "审计日志", Path: "/console/audit-logs"},
-		{Title: "组织设置", Path: "/console/settings"},
+func opsMenus(includeUsers bool) []Menu {
+	menus := []Menu{
+		{Title: "运营概览", Path: "/ops/overview"},
+		{Title: "客户管理", Path: "/ops/organizations"},
 	}
+	if includeUsers {
+		menus = append(menus, Menu{Title: "用户管理", Path: "/ops/users"})
+	}
+	menus = append(menus,
+		Menu{Title: "模型管理", Path: "/ops/models"},
+		Menu{Title: "审计日志", Path: "/ops/audit"},
+		Menu{Title: "财务与对账", Path: "/ops/finance"},
+	)
+	return menus
 }

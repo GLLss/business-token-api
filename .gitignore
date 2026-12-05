@@ -1,8 +1,8 @@
 .DS_Store
 .idea/
 bin/
-api
-worker
+/api
+/worker
 web/node_modules/
 web/dist/
 coverage/

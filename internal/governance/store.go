@@ -291,11 +291,11 @@ func (s *Store) ListNotifications(ctx context.Context, userID int64) ([]Notifica
 	return items, rows.Err()
 }
 
-func (s *Store) OrgSettings(ctx context.Context, userID int64) (OrgSettings, error) {
+func (s *Store) OrgSettings(ctx context.Context, orgID int64) (OrgSettings, error) {
 	settings := OrgSettings{IPWhitelist: []string{}}
 	var whitelist string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT mfa_required,ip_whitelist,session_minutes,updated_at FROM org_settings WHERE user_id=$1`, userID).
+		SELECT mfa_required,ip_whitelist,session_minutes,updated_at FROM org_settings WHERE org_id=$1`, orgID).
 		Scan(&settings.MFARequired, &whitelist, &settings.SessionMinutes, &settings.UpdatedAt)
 	if whitelist != "" {
 		settings.IPWhitelist = strings.Split(whitelist, ",")
@@ -303,14 +303,14 @@ func (s *Store) OrgSettings(ctx context.Context, userID int64) (OrgSettings, err
 	return settings, err
 }
 
-func (s *Store) UpdateOrgSettings(ctx context.Context, userID int64, settings OrgSettings) (OrgSettings, error) {
+func (s *Store) UpdateOrgSettings(ctx context.Context, orgID int64, settings OrgSettings) (OrgSettings, error) {
 	if settings.SessionMinutes < 5 || settings.SessionMinutes > 10080 || len(settings.IPWhitelist) > 100 {
 		return settings, errors.New("invalid organization settings")
 	}
 	whitelist := strings.Join(settings.IPWhitelist, ",")
 	if err := s.db.QueryRowContext(ctx, `
 		UPDATE org_settings SET mfa_required=$2,ip_whitelist=$3,session_minutes=$4,updated_at=now()
-		WHERE user_id=$1 RETURNING updated_at`, userID, settings.MFARequired, whitelist, settings.SessionMinutes).
+		WHERE org_id=$1 RETURNING updated_at`, orgID, settings.MFARequired, whitelist, settings.SessionMinutes).
 		Scan(&settings.UpdatedAt); err != nil {
 		return settings, err
 	}
@@ -318,11 +318,12 @@ func (s *Store) UpdateOrgSettings(ctx context.Context, userID int64, settings Or
 	return settings, nil
 }
 
-func (s *Store) ListMembers(ctx context.Context, userID int64) ([]Member, error) {
+func (s *Store) ListMembers(ctx context.Context, orgID int64) ([]Member, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT u.id,u.email,u.display_name,r.role,u.status,u.created_at
-		FROM users u JOIN user_roles r ON r.user_id=u.id
-		ORDER BY u.id`)
+		SELECT m.user_id,u.email,u.display_name,m.role,u.status,m.created_at
+		FROM org_users m JOIN users u ON u.id=m.user_id
+		WHERE m.org_id=$1
+		ORDER BY m.role='admin' DESC,m.created_at,u.id`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -351,10 +352,13 @@ func normalizeRange(from, until time.Time) (time.Time, time.Time) {
 func validMetric(metric string) bool {
 	return metric == "credit_usage" || metric == "error_rate" || metric == "latency" || metric == "rate_limit"
 }
+
 func validOperator(operator string) bool { return operator == "gt" || operator == "lt" }
+
 func compare(value float64, operator string, threshold float64) bool {
 	return (operator == "gt" && value > threshold) || (operator == "lt" && value < threshold)
 }
+
 func metricName(metric string) string {
 	switch metric {
 	case "credit_usage":
@@ -370,14 +374,18 @@ func metricName(metric string) string {
 
 func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer, error) {
 	query := `
-		SELECT id,name,status,health_score,risk_level,remaining_credits,contract_synced_at,created_at
-		FROM org_customers`
+		SELECT o.id,o.name,o.status,o.health_score,o.risk_level,
+		       COALESCE((SELECT SUM(qa.remaining_micro_credits)/1000000 FROM quota_accounts qa
+		                 WHERE qa.org_id=o.id AND qa.owner_type='org' AND qa.status='active'),0),
+		       MAX(c.updated_at),o.created_at
+		FROM organizations o
+		LEFT JOIN contracts c ON c.org_id=o.id`
 	args := []any{}
 	if riskLevel == "low" || riskLevel == "medium" || riskLevel == "high" {
-		query += ` WHERE risk_level=$1`
+		query += ` WHERE o.risk_level=$1`
 		args = append(args, riskLevel)
 	}
-	query += ` ORDER BY health_score ASC,id`
+	query += ` GROUP BY o.id ORDER BY o.health_score ASC,o.id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -386,7 +394,8 @@ func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer
 	items := []Customer{}
 	for rows.Next() {
 		item := Customer{}
-		if err := rows.Scan(&item.ID, &item.Name, &item.Status, &item.HealthScore, &item.RiskLevel, &item.RemainingCredits, &item.ContractSyncedAt, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Status, &item.HealthScore, &item.RiskLevel,
+			&item.RemainingCredits, &item.ContractSyncedAt, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -397,33 +406,38 @@ func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer
 func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerDetail, error) {
 	detail := CustomerDetail{RiskActions: []RiskControl{}, Audits: []AuditActivity{}}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT c.id,c.name,c.status,c.health_score,c.risk_level,c.remaining_credits,c.contract_synced_at,c.created_at
-		FROM org_customers c WHERE c.id=$1`, customerID).
+		SELECT o.id,o.name,o.status,o.health_score,o.risk_level,
+		       COALESCE((SELECT SUM(qa.remaining_micro_credits)/1000000 FROM quota_accounts qa
+		                 WHERE qa.org_id=o.id AND qa.owner_type='org' AND qa.status='active'),0),
+		       MAX(c.updated_at),o.created_at
+		FROM organizations o
+		LEFT JOIN contracts c ON c.org_id=o.id
+		WHERE o.id=$1 GROUP BY o.id`, customerID).
 		Scan(&detail.Customer.ID, &detail.Customer.Name, &detail.Customer.Status, &detail.Customer.HealthScore,
 			&detail.Customer.RiskLevel, &detail.Customer.RemainingCredits, &detail.Customer.ContractSyncedAt, &detail.Customer.CreatedAt)
 	if err != nil {
 		return detail, err
 	}
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(p.name,'未订阅'),COUNT(*) FILTER (WHERE k.status='active'),COUNT(s.id)
-		FROM org_customers c
-		LEFT JOIN user_subscriptions us ON us.user_id=c.owner_user_id AND us.status='active'
-		LEFT JOIN plans p ON p.id=us.plan_id
-		LEFT JOIN api_keys k ON k.user_id=c.owner_user_id
-		LEFT JOIN seats s ON s.user_id=c.owner_user_id
-		WHERE c.id=$1 GROUP BY p.name`, customerID).
+		SELECT COALESCE(c.billing_mode,'未签约'),COUNT(DISTINCT k.id) FILTER (WHERE k.status='active'),COUNT(DISTINCT s.id)
+		FROM organizations o
+		LEFT JOIN contracts c ON c.org_id=o.id AND c.status='active'
+			AND c.effective_at<=now() AND (c.expires_at IS NULL OR c.expires_at>now())
+		LEFT JOIN api_keys k ON k.org_id=o.id
+		LEFT JOIN seats s ON s.org_id=o.id
+		WHERE o.id=$1 GROUP BY c.billing_mode`, customerID).
 		Scan(&detail.Plan, &detail.ActiveKeys, &detail.Seats); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return detail, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,customer_id,rule_name,action,status,reason,created_at
-		FROM risk_controls WHERE customer_id=$1 ORDER BY created_at DESC`, customerID)
+		SELECT id,org_id,rule_name,action,status,reason,created_at
+		FROM risk_controls WHERE org_id=$1 ORDER BY created_at DESC`, customerID)
 	if err != nil {
 		return detail, err
 	}
 	for rows.Next() {
 		item := RiskControl{}
-		if err := rows.Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.OrgID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
 			rows.Close()
 			return detail, err
 		}
@@ -435,7 +449,7 @@ func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerD
 	}
 	rows, err = s.db.QueryContext(ctx, `
 		SELECT resource_type,resource_id,action,created_at FROM operation_audits
-		WHERE target_user_id=(SELECT owner_user_id FROM org_customers WHERE id=$1)
+		WHERE resource_type='organization' AND resource_id=$1
 		ORDER BY created_at DESC LIMIT 20`, customerID)
 	if err != nil {
 		return detail, err
@@ -480,16 +494,16 @@ func (s *Store) ListPlanCatalog(ctx context.Context) ([]PlanCatalog, error) {
 func (s *Store) CreatePriceVersion(ctx context.Context, userID int64, model string, inputCredits, outputCredits int64, reason string) (PriceVersion, error) {
 	item := PriceVersion{}
 	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO price_versions(model,input_credits_per_1k,output_credits_per_1k,reason,created_by)
-		VALUES($1,$2,$3,$4,$5)
-		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,created_at`,
+		INSERT INTO model_price_versions(model,version_no,input_micro_credits_per_million,output_micro_credits_per_million,reason,created_by)
+		VALUES($1,(SELECT COALESCE(MAX(version_no),0)+1 FROM model_price_versions WHERE model=$1),$2*1000000000,$3*1000000000,$4,$5)
+		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,created_at`,
 		model, inputCredits, outputCredits, reason, userID).
 		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.CreatedAt)
 	return item, err
 }
 
 func (s *Store) ListPriceVersions(ctx context.Context, model string) ([]PriceVersion, error) {
-	query := `SELECT id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at FROM price_versions`
+	query := `SELECT id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,published_at,published_at,created_at FROM model_price_versions`
 	args := []any{}
 	if model != "" {
 		query += ` WHERE model=$1`
@@ -515,9 +529,9 @@ func (s *Store) ListPriceVersions(ctx context.Context, model string) ([]PriceVer
 func (s *Store) ApprovePriceVersion(ctx context.Context, versionID, approverID int64) (PriceVersion, error) {
 	item := PriceVersion{}
 	err := s.db.QueryRowContext(ctx, `
-		UPDATE price_versions SET status='approved',approved_by=$2,approved_at=now()
+		UPDATE model_price_versions SET status='draft',approved_by=$2,approved_at=now()
 		WHERE id=$1 AND status='draft' AND created_by<>$2
-		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at`,
+		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,approved_at,published_at,created_at`,
 		versionID, approverID).
 		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
 	return item, err
@@ -531,12 +545,17 @@ func (s *Store) PublishPriceVersion(ctx context.Context, versionID int64) (Price
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `
-		UPDATE price_versions SET status='published',published_at=now()
-		WHERE id=$1 AND status='approved'
-		RETURNING id,model,input_credits_per_1k,output_credits_per_1k,status,reason,approved_at,published_at,created_at`,
+		UPDATE model_price_versions SET status='active',published_at=now()
+		WHERE id=$1 AND status='draft'
+		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,approved_at,published_at,created_at`,
 		versionID).
 		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
 	if err != nil {
+		return item, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE model_price_versions SET status='retired' WHERE model=$1 AND status='active' AND id<>$4`,
+		item.Model, item.InputCreditsPer1K, item.OutputCreditsPer1K, item.ID); err != nil {
 		return item, err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -550,7 +569,7 @@ func (s *Store) PublishPriceVersion(ctx context.Context, versionID int64) (Price
 func (s *Store) ListChannels(ctx context.Context) ([]ModelChannel, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id,name,base_url,status,weight,p95_latency_ms,error_rate,created_at
-		FROM model_channels ORDER BY id`)
+		FROM channels ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -847,7 +866,7 @@ func (s *Store) ReverseReconciliationDifference(ctx context.Context, differenceI
 
 func (s *Store) ListRiskControls(ctx context.Context) ([]RiskControl, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,customer_id,rule_name,action,status,reason,created_at
+		SELECT id,org_id,rule_name,action,status,reason,created_at
 		FROM risk_controls ORDER BY created_at DESC LIMIT 100`)
 	if err != nil {
 		return nil, err
@@ -856,7 +875,7 @@ func (s *Store) ListRiskControls(ctx context.Context) ([]RiskControl, error) {
 	items := []RiskControl{}
 	for rows.Next() {
 		item := RiskControl{}
-		if err := rows.Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.OrgID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -864,14 +883,14 @@ func (s *Store) ListRiskControls(ctx context.Context) ([]RiskControl, error) {
 	return items, rows.Err()
 }
 
-func (s *Store) ApplyRiskControl(ctx context.Context, customerID int64, ruleName, action, reason string, actorID int64) (RiskControl, error) {
+func (s *Store) ApplyRiskControl(ctx context.Context, orgID int64, ruleName, action, reason string, actorID int64) (RiskControl, error) {
 	item := RiskControl{}
 	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO risk_controls(customer_id,rule_name,action,reason,actor_user_id)
+		INSERT INTO risk_controls(org_id,rule_name,action,reason,actor_user_id)
 		VALUES($1,$2,$3,$4,$5)
-		RETURNING id,customer_id,rule_name,action,status,reason,created_at`,
-		customerID, ruleName, action, reason, actorID).
-		Scan(&item.ID, &item.CustomerID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt)
+		RETURNING id,org_id,rule_name,action,status,reason,created_at`,
+		orgID, ruleName, action, reason, actorID).
+		Scan(&item.ID, &item.OrgID, &item.RuleName, &item.Action, &item.Status, &item.Reason, &item.CreatedAt)
 	return item, err
 }
 

@@ -229,13 +229,13 @@ type ReconciliationDifference struct {
 }
 
 type RiskControl struct {
-	ID         int64     `json:"id"`
-	CustomerID int64     `json:"customer_id"`
-	RuleName   string    `json:"rule_name"`
-	Action     string    `json:"action"`
-	Status     string    `json:"status"`
-	Reason     string    `json:"reason"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID        int64     `json:"id"`
+	OrgID     int64     `json:"org_id"`
+	RuleName  string    `json:"rule_name"`
+	Action    string    `json:"action"`
+	Status    string    `json:"status"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type OperationsMetrics struct {

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { request } from '../lib/api';
 
+export type LoginSurface = 'ops' | 'customer';
+
 export interface Menu {
   title: string;
   path: string;
@@ -8,7 +10,8 @@ export interface Menu {
 
 export interface Session {
   token?: string;
-  user: { id: number; email: string; display_name: string };
+  user: { id: number; email: string; display_name: string; status?: string };
+  user_type?: 'internal' | 'external';
   role: string;
   menus: Menu[];
 }
@@ -17,7 +20,7 @@ interface AuthContextValue {
   session: Session | null;
   loading: boolean;
   error: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, surface?: LoginSurface) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -37,7 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setLoading(true);
     request<Session>('/api/auth/session', {}, token)
-      .then(next => setSession(next))
+      .then(next => setSession({ ...next, token }))
       .catch(() => {
         localStorage.removeItem('token');
         setToken(null);
@@ -45,14 +48,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, [token]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, surface?: LoginSurface) => {
     setError(null);
     try {
       const next = await request<Session>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, surface })
       });
       if (!next.token) throw new Error('登录响应缺少令牌');
+      const isOpsRole = next.user_type === 'internal';
+      if (surface === 'ops' && !isOpsRole) throw new Error('该入口仅限内部运营人员使用');
+      if (surface === 'customer' && isOpsRole) throw new Error('内部运营人员请使用专用入口登录');
       localStorage.setItem('token', next.token);
       setToken(next.token);
       setSession(next);

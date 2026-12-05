@@ -10,6 +10,7 @@ services:
       MQ_URL: ${MQ_URL}
       UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL}
       UPSTREAM_API_KEY: ${UPSTREAM_API_KEY}
+      CHANNEL_ENCRYPTION_KEY: ${CHANNEL_ENCRYPTION_KEY}
     healthcheck:
       test: ["CMD", "/app/api", "-help"]
       interval: 10s

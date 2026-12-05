@@ -4,16 +4,18 @@ import Card from '../components/Card';
 import { request } from '../lib/api';
 
 interface APIKey {
-  id: number; user_id: number; name: string; key_prefix: string; key_type: string;
+  id: number; user_id: number; org_id?: number; name: string; key_prefix: string; key_type: string;
   allowed_models: string[]; rate_limit_per_minute: number; status: string;
   expires_at?: string; last_used_at?: string; rotated_at?: string; created_at: string;
 }
 interface Audit { id: number; resource_type: string; resource_id: number; action: string; detail: Record<string, unknown>; created_at: string }
+interface UserOrganization { organization: { id: number; name: string; code: string }; role: string }
 
 export default function APIKeys() {
   const { session } = useAuth();
   const token = session?.token ?? localStorage.getItem('token') ?? '';
   const [items, setItems] = useState<APIKey[]>([]);
+  const [organizations, setOrganizations] = useState<UserOrganization[]>([]);
   const [audits, setAudits] = useState<Audit[]>([]);
   const [secret, setSecret] = useState('');
   const [error, setError] = useState('');
@@ -23,9 +25,11 @@ export default function APIKeys() {
   const [rateLimit, setRateLimit] = useState('60');
   const [expiresInDays, setExpiresInDays] = useState('');
   const [filterType, setFilterType] = useState('all');
+  const [scope, setScope] = useState('personal');
 
   const load = useCallback(() => {
     request<{ items: APIKey[] }>('/api/api-keys', {}, token).then(data => setItems(data.items)).catch(cause => setError(cause.message));
+    request<{ items: UserOrganization[] }>('/api/organizations', {}, token).then(data => setOrganizations(data.items)).catch(() => setOrganizations([]));
     request<{ items: Audit[] }>('/api/operation-audits?limit=20', {}, token).then(data => setAudits(data.items)).catch(() => setAudits([]));
   }, [token]);
   useEffect(() => { load(); }, [load]);
@@ -37,6 +41,7 @@ export default function APIKeys() {
         method: 'POST',
         body: JSON.stringify({
           name, key_type: keyType, allowed_models: allowedModels.split(',').map(item => item.trim()).filter(Boolean),
+          organization_id: scope === 'personal' ? undefined : Number(scope),
           rate_limit_per_minute: Number(rateLimit) || 60, expires_in_days: Number(expiresInDays) || undefined
         })
       }, token);
@@ -76,6 +81,10 @@ export default function APIKeys() {
       <Card title="创建 API Key">
         <form className="key-form" onSubmit={create}>
           <input value={name} onChange={event => setName(event.target.value)} placeholder="Key 名称" required maxLength={64} />
+          <select value={scope} onChange={event => setScope(event.target.value)}>
+            <option value="personal">个人 Key（不关联组织）</option>
+            {organizations.map(item => <option key={item.organization.id} value={item.organization.id}>{item.organization.name}（{item.role === 'admin' ? '管理员' : '成员'}）</option>)}
+          </select>
           <select value={keyType} onChange={event => setKeyType(event.target.value)}>
             <option value="standard">标准 Key</option><option value="coding_plan">Coding Plan Key</option>
           </select>
@@ -90,11 +99,11 @@ export default function APIKeys() {
       <h2>Key 列表</h2>
       <Card>
         <table className="data-table">
-          <thead><tr><th>名称</th><th>类型</th><th>前缀</th><th>模型权限</th><th>限流</th><th>状态</th><th>过期</th><th>操作</th></tr></thead>
+          <thead><tr><th>名称</th><th>类型</th><th>归属</th><th>前缀</th><th>模型权限</th><th>限流</th><th>状态</th><th>过期</th><th>操作</th></tr></thead>
           <tbody>
             {visible.map(item => (
               <tr key={item.id}>
-                <td>{item.name}</td><td>{item.key_type === 'coding_plan' ? 'Coding Plan' : '标准'}</td><td>{item.key_prefix}</td>
+                <td>{item.name}</td><td>{item.key_type === 'coding_plan' ? 'Coding Plan' : '标准'}</td><td>{item.org_id ? organizations.find(org => org.organization.id === item.org_id)?.organization.name ?? `组织 #${item.org_id}` : '个人'}</td><td>{item.key_prefix}</td>
                 <td>{item.allowed_models.length ? item.allowed_models.join(', ') : '全部'}</td><td>{item.rate_limit_per_minute}/分钟</td>
                 <td>{item.status}</td><td>{item.expires_at ? new Date(item.expires_at).toLocaleDateString() : '--'}</td>
                 <td className="action-cell">

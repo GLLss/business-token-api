@@ -102,5 +102,3 @@ INSERT INTO plan_entitlements(plan_id,period_type,credits)
 SELECT id,'monthly',300000 FROM plans WHERE code='team_starter';
 INSERT INTO user_subscriptions(user_id,plan_id,expires_at)
 SELECT id,(SELECT id FROM plans WHERE code='team_pro'),now() + interval '30 days' FROM users;
-INSERT INTO seats(plan_id,user_id,seat_key)
-SELECT (SELECT id FROM plans WHERE code='team_pro'),id,'seat-'||id FROM users;

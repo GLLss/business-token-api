@@ -8,13 +8,17 @@ ALTER TABLE api_keys ADD CONSTRAINT api_keys_type_check CHECK (key_type IN ('sta
 
 CREATE TABLE operation_audits (
     id BIGSERIAL PRIMARY KEY,
-    actor_user_id BIGINT NOT NULL REFERENCES users(id),
-    target_user_id BIGINT REFERENCES users(id),
+    actor_type TEXT NOT NULL,
+    actor_user_id BIGINT NOT NULL,
+    target_type TEXT,
+    target_user_id BIGINT,
     resource_type TEXT NOT NULL,
     resource_id BIGINT,
     action TEXT NOT NULL,
     detail JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT operation_audit_actor_type_check CHECK (actor_type IN ('internal','external')),
+    CONSTRAINT operation_audit_target_type_check CHECK (target_type IS NULL OR target_type IN ('internal','external'))
 );
 CREATE INDEX operation_audits_actor_idx ON operation_audits(actor_user_id, created_at DESC);
 CREATE INDEX operation_audits_resource_idx ON operation_audits(resource_type, resource_id, created_at DESC);
