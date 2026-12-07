@@ -10,8 +10,12 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func TestConsumeTxUsesEntitlementOrder(t *testing.T) {
+func testDatabase(t *testing.T) *sql.DB {
+	t.Helper()
 	databaseURL := os.Getenv("COMMERCIAL_TEST_POSTGRES")
+	if databaseURL == "" {
+		databaseURL = os.Getenv("POSTGRES_URL")
+	}
 	if databaseURL == "" {
 		t.Skip("set COMMERCIAL_TEST_POSTGRES to run integration test")
 	}
@@ -19,49 +23,57 @@ func TestConsumeTxUsesEntitlementOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer database.Close()
+	if err := database.Ping(); err != nil {
+		database.Close()
+		t.Skip("postgres unavailable")
+	}
+	t.Cleanup(func() { database.Close() })
+	return database
+}
+
+func TestResetPeriodsRollsExpiredWindowForward(t *testing.T) {
+	database := testDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	store := NewStore(database)
-	if _, err := store.ResetPeriods(ctx); err != nil {
+
+	var orgID int64
+	if err := database.QueryRowContext(ctx, `SELECT id FROM organizations ORDER BY id LIMIT 1`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ExecContext(ctx, `DELETE FROM entitlement_balances WHERE user_id=4`); err != nil {
+	const sourceID = "reset-test:plan:demo"
+	defer database.ExecContext(ctx, `DELETE FROM quota_accounts WHERE source_id=$1`, sourceID)
+
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO quota_accounts(org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+			total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,unit,reset_at)
+		VALUES($1,'org',$1,'period_package',$2,'monthly','monthly:202512',5000000000,1200000000,'organizational_pool',20,'active','credit',now()-interval '1 hour')`,
+		orgID, sourceID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ExecContext(ctx, `DELETE FROM seat_quotas WHERE user_id=4`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.ResetPeriods(ctx); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := database.BeginTx(ctx, nil)
+
+	reset, err := store.ResetPeriods(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
-	deductions, err := ConsumeTx(ctx, tx, 4, 300000)
-	if err != nil {
+	if reset == 0 {
+		t.Fatalf("expected at least one reset, got %d", reset)
+	}
+	var oldStatus string
+	if err := database.QueryRowContext(ctx, `SELECT status FROM quota_accounts WHERE source_id=$1 AND period_key='monthly:202512'`, sourceID).Scan(&oldStatus); err != nil {
 		t.Fatal(err)
 	}
-	if len(deductions) != 2 || deductions[0].SourceType != "entitlement" || deductions[0].PeriodType != "five_hour" || deductions[0].Credits != 100000 ||
-		deductions[1].SourceType != "entitlement" || deductions[1].PeriodType != "weekly" || deductions[1].Credits != 200000 {
-		t.Fatalf("unexpected deductions: %+v", deductions)
+	if oldStatus != "expired" {
+		t.Fatalf("expired window status = %s", oldStatus)
 	}
-	var fiveRemaining, weeklyRemaining, monthlyRemaining, balance int64
-	if err := tx.QueryRowContext(ctx, `SELECT remaining_credits FROM entitlement_balances WHERE user_id=4 AND period_type='five_hour'`).Scan(&fiveRemaining); err != nil {
+	var newKey string
+	var total, remaining int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT period_key,total_micro_credits,remaining_micro_credits FROM quota_accounts
+		WHERE source_id=$1 AND status='active' AND unit='credit'`, sourceID).Scan(&newKey, &total, &remaining); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT remaining_credits FROM entitlement_balances WHERE user_id=4 AND period_type='weekly'`).Scan(&weeklyRemaining); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT remaining_credits FROM entitlement_balances WHERE user_id=4 AND period_type='monthly'`).Scan(&monthlyRemaining); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT cash_credits+grant_credits FROM balances WHERE user_id=4`).Scan(&balance); err != nil {
-		t.Fatal(err)
-	}
-	if fiveRemaining != 0 || weeklyRemaining != 300000 || monthlyRemaining != 2000000 || balance != 12000000 {
-		t.Fatalf("unexpected state: five=%d weekly=%d monthly=%d balance=%d", fiveRemaining, weeklyRemaining, monthlyRemaining, balance)
+	if total != 5000000000 || remaining != 5000000000 {
+		t.Fatalf("fresh window must restore full entitlement: total=%d remaining=%d", total, remaining)
 	}
 }

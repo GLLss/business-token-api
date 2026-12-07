@@ -2,29 +2,23 @@ package pricing
 
 import "math"
 
-// CreditsPerCNY is the platform-wide exchange rate between the internal credit
-// accounting unit and CNY: 1 yuan = 100,000 credits (1 credit = 0.00001 yuan).
-// All three billing modes share this rate so that API pay-as-you-go pricing
-// (CNY per million tokens), recharges and subscription credits reconcile on one ledger.
-const CreditsPerCNY = int64(100_000)
+// CNY amounts are stored as micro yuan (1 CNY = 1e6 micro yuan); credit
+// coefficients as coeff x 1e6. Credits are never exchanged at a fixed CNY
+// rate: the implied CNY-per-credit ratio is decided per model by its CNY
+// price and deduction coefficients.
 
-// MicroCreditsFromCNY converts a CNY amount into micro credits (1 credit = 10^6 micro).
-func MicroCreditsFromCNY(cny float64) int64 {
-	return int64(math.Round(cny * float64(CreditsPerCNY) * float64(MicroCredit)))
+func MicroYuanFromCNY(cny float64) int64 {
+	return int64(math.Round(cny * 1_000_000))
 }
 
-// CNYFromMicroCredits converts micro credits back into a CNY amount.
-func CNYFromMicroCredits(microCredits int64) float64 {
-	return float64(microCredits) / float64(MicroCredit) / float64(CreditsPerCNY)
-}
-
-// CNYPerMillionTokens converts a model price expressed as micro credits per
-// million tokens into the product-facing "CNY per million tokens" unit.
-func CNYPerMillionTokens(microCreditsPerMillion int64) float64 {
-	return CNYFromMicroCredits(microCreditsPerMillion)
-}
-
-// CNYFromMicro converts micro yuan (1e-6 CNY) into a CNY amount.
-func CNYFromMicro(microYuan int64) float64 {
+func CNYFromMicroYuan(microYuan int64) float64 {
 	return float64(microYuan) / 1_000_000
+}
+
+func CoeffMicroFromFloat(coeff float64) int64 {
+	return int64(math.Round(coeff * 1_000_000))
+}
+
+func CoeffFromMicro(micro int64) float64 {
+	return float64(micro) / 1_000_000
 }

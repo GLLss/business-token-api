@@ -3,15 +3,18 @@ package governance
 import "time"
 
 type ModelPrice struct {
-	Model                        string    `json:"model"`
-	InputCreditsPer1K            int64     `json:"input_credits_per_1k"`
-	OutputCreditsPer1K           int64     `json:"output_credits_per_1k"`
-	InputMicroCreditsPerMillion  int64     `json:"input_micro_credits_per_million"`
-	OutputMicroCreditsPerMillion int64     `json:"output_micro_credits_per_million"`
-	InputCNYPerMillion           float64   `json:"input_cny_per_million"`
-	OutputCNYPerMillion          float64   `json:"output_cny_per_million"`
-	Status                       string    `json:"status"`
-	UpdatedAt                    time.Time `json:"updated_at"`
+	Model                             string    `json:"model"`
+	InputPriceMicroYuanPerMillion     int64     `json:"input_price_micro_yuan_per_million"`
+	OutputPriceMicroYuanPerMillion    int64     `json:"output_price_micro_yuan_per_million"`
+	CacheReadPriceMicroYuanPerMillion int64     `json:"cache_read_price_micro_yuan_per_million"`
+	InputCNYPerMillion                float64   `json:"input_cny_per_million"`
+	OutputCNYPerMillion               float64   `json:"output_cny_per_million"`
+	CacheReadCNYPerMillion            float64   `json:"cache_read_cny_per_million"`
+	InputCoeff                        float64   `json:"input_credit_coeff"`
+	CachedInputCoeff                  float64   `json:"cached_input_credit_coeff"`
+	OutputCoeff                       float64   `json:"output_credit_coeff"`
+	Status                            string    `json:"status"`
+	UpdatedAt                         time.Time `json:"updated_at"`
 }
 
 type FinanceCenter struct {
@@ -22,18 +25,18 @@ type FinanceCenter struct {
 }
 
 type FinanceBalance struct {
-	CashCredits   int64 `json:"cash_credits"`
-	GrantCredits  int64 `json:"grant_credits"`
-	FrozenCredits int64 `json:"frozen_credits"`
-	Total         int64 `json:"total"`
-	Available     int64 `json:"available"`
+	CashMicroYuan      int64 `json:"cash_micro_yuan"`
+	GrantMicroYuan     int64 `json:"grant_micro_yuan"`
+	FrozenMicroYuan    int64 `json:"frozen_micro_yuan"`
+	TotalMicroYuan     int64 `json:"total_micro_yuan"`
+	AvailableMicroYuan int64 `json:"available_micro_yuan"`
 }
 
 type Bill struct {
-	PeriodStart string `json:"period_start"`
-	PeriodEnd   string `json:"period_end"`
-	Credits     int64  `json:"credits"`
-	Requests    int64  `json:"requests"`
+	PeriodStart  string `json:"period_start"`
+	PeriodEnd    string `json:"period_end"`
+	CostCNYMicro int64  `json:"cost_cny_micro"`
+	Requests     int64  `json:"requests"`
 }
 
 type Order struct {

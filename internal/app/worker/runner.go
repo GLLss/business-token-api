@@ -16,14 +16,6 @@ func (r *Runner) run() {
 			return
 		case <-r.ticker.C:
 			ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
-			count, err := r.accounting.ProcessOutbox(ctx, workerBatchSize)
-			if err != nil {
-				r.logger.Error("usage outbox processing failed", map[string]any{"error": err.Error()})
-			}
-			expired, err := r.accounting.ExpireReservations(ctx)
-			if err != nil {
-				r.logger.Error("reservation expiry failed", map[string]any{"error": err.Error()})
-			}
 			if _, err := r.commercial.ResetPeriods(ctx); err != nil {
 				r.logger.Error("commercial period reset failed", map[string]any{"error": err.Error()})
 			}
@@ -48,7 +40,7 @@ func (r *Runner) run() {
 				r.logger.Error("alert evaluation failed", map[string]any{"error": alertErr.Error()})
 			}
 			cancel()
-			r.logger.Info("usage worker processed", map[string]any{"settled": count, "expired": expired, "gateway_expired": gatewayExpired, "outbox_published": published, "alerts": alerts})
+			r.logger.Info("usage worker processed", map[string]any{"gateway_expired": gatewayExpired, "outbox_published": published, "alerts": alerts})
 		case <-r.reconcileTicker.C:
 			ctx, cancel := context.WithTimeout(r.ctx, 2*time.Minute)
 			until := time.Now().UTC()

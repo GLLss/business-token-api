@@ -15,16 +15,23 @@ type DBLedger struct{ db *sql.DB }
 
 func NewDBLedger(db *sql.DB) *DBLedger { return &DBLedger{db: db} }
 
-func (s *DBLedger) LoadAccounts(ctx context.Context, owner Owner, seatID *int64) ([]Account, error) {
+// Billing units: API pay-as-you-go ledgers hold CNY (micro yuan); plan
+// entitlement ledgers hold credits (micro credits).
+const (
+	UnitCNY    = "cny"
+	UnitCredit = "credit"
+)
+
+func (s *DBLedger) LoadAccounts(ctx context.Context, owner Owner, seatID *int64, unit string) ([]Account, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id,org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 		       period_start,reset_at,total_micro_credits,remaining_micro_credits,frozen_micro_credits,
 		       overflow_policy,priority,status,effective_at,expire_at
 		FROM quota_accounts
-		WHERE status='active' AND effective_at<=now()
+		WHERE status='active' AND effective_at<=now() AND unit=$4
 		  AND (expire_at IS NULL OR expire_at>now())
 		  AND ((owner_type=$1 AND owner_id=$2) OR (owner_type='seat' AND $3::bigint<>0 AND owner_id=$3))
-		ORDER BY priority ASC,id ASC`, owner.Type, owner.ID, derefInt64(seatID))
+		ORDER BY priority ASC,id ASC`, owner.Type, owner.ID, derefInt64(seatID), unit)
 	if err != nil {
 		return nil, err
 	}

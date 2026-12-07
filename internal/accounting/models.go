@@ -2,21 +2,23 @@ package accounting
 
 import "time"
 
+// Balance is the user's CNY cash wallet for API pay-as-you-go spending.
+// Amounts are micro yuan (1 CNY = 1e6 micro yuan).
 type Balance struct {
-	UserID        int64     `json:"user_id"`
-	CashCredits   int64     `json:"cash_credits"`
-	GrantCredits  int64     `json:"grant_credits"`
-	FrozenCredits int64     `json:"frozen_credits"`
-	UpdatedAt     time.Time `json:"-"`
+	UserID          int64     `json:"user_id"`
+	CashMicroYuan   int64     `json:"cash_micro_yuan"`
+	FrozenMicroYuan int64     `json:"frozen_micro_yuan"`
+	UpdatedAt       time.Time `json:"-"`
 }
 
+// LedgerEntry is a billing transaction summary of one request.
 type LedgerEntry struct {
-	EventID      string    `json:"event_id"`
-	UserID       int64     `json:"user_id"`
-	EntryType    string    `json:"entry_type"`
-	Credits      int64     `json:"credits"`
-	BalanceAfter int64     `json:"balance_after"`
-	CreatedAt    time.Time `json:"created_at"`
+	RequestID   string    `json:"request_id"`
+	BillingUnit string    `json:"billing_unit"`
+	CostCNY     int64     `json:"cost_cny_micro"`
+	CostCredits int64     `json:"cost_credits_micro"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type FinancialOverview struct {

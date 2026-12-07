@@ -63,9 +63,9 @@ func TestActiveModelRatioAffectsCalculation(t *testing.T) {
 	if global != 1000000 || model != 800000 {
 		t.Fatalf("expected global=1000000 model=800000, got global=%d model=%d (%+v)", global, model, ratios)
 	}
-	usage := TokenUsage{InputTokens: MicroCredit}
-	base, final := Calculate(usage, Price{InputMicroPerMillion: MicroCredit}, ratios)
-	if base != MicroCredit || final != 800000 {
+	usage := TokenUsage{InputTokens: MicroUnit}
+	base, final := CalculateCNY(usage, nil, Price{InputPriceMicroYuanPerMillion: MicroUnit}, nil, ratios)
+	if base != MicroUnit || final != 800000 {
 		t.Fatalf("expected base=1000000 final=800000, got base=%d final=%d", base, final)
 	}
 	snapshot := Snapshot(Price{Version: "price-test"}, ratios)

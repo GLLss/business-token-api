@@ -212,6 +212,9 @@ type UsageRequest struct {
 	TotalTokens          int64          `json:"total_tokens"`
 	BaseMicroCredits     int64          `json:"base_micro_credits"`
 	FinalMicroCredits    int64          `json:"final_micro_credits"`
+	BillingUnit          string         `json:"billing_unit,omitempty"`
+	CostCNYMicro         int64          `json:"cost_cny_micro"`
+	CostCreditsMicro     int64          `json:"cost_credits_micro"`
 	PriceVersion         string         `json:"price_version,omitempty"`
 	RatioVersion         string         `json:"ratio_version,omitempty"`
 	PriceSnapshot        map[string]any `json:"price_snapshot,omitempty"`

@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { request } from '../lib/api';
 
 interface Overview {
-  balance: { cash_credits: number; grant_credits: number; frozen_credits: number };
+  balance: { cash_micro_yuan: number; frozen_micro_yuan: number };
   available: number;
   pending_usage: number;
   month_consumed: number;
@@ -37,9 +37,9 @@ export default function Finance() {
       {error && <p className="form-error">{error}</p>}
       <div className="metric-grid">
         <Card><span className="metric-label">当前余额</span><strong className="metric-value">{overview?.available ?? 0}</strong><span className="metric-trend">可用 Credits</span></Card>
-        <Card><span className="metric-label">现金 / 赠金</span><strong className="metric-value">{overview ? overview.balance.cash_credits + overview.balance.grant_credits : 0}</strong><span className="metric-trend">{overview?.balance.cash_credits ?? 0} / {overview?.balance.grant_credits ?? 0}</span></Card>
-        <Card><span className="metric-label">冻结</span><strong className="metric-value">{overview?.balance.frozen_credits ?? 0}</strong><span className="metric-trend">预扣与待结算</span></Card>
-        <Card><span className="metric-label">月消费金额</span><strong className="metric-value">{overview?.month_consumed ?? 0}</strong><span className="metric-trend">应付 Credits</span></Card>
+        <Card><span className="metric-label">现金余额（元）</span><strong className="metric-value">{overview ? (overview.balance.cash_micro_yuan / 1_000_000).toFixed(2) : "0.00"}</strong><span className="metric-trend">冻结 {((overview?.balance.frozen_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</span></Card>
+        <Card><span className="metric-label">冻结（元）</span><strong className="metric-value">{((overview?.balance.frozen_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">预扣与待结算</span></Card>
+        <Card><span className="metric-label">月消费金额（元）</span><strong className="metric-value">{((overview?.month_consumed ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">API 按量消费</span></Card>
       </div>
       <h2>月账单概览</h2>
       <Card>

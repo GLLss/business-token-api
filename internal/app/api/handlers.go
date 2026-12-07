@@ -203,7 +203,6 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/ratio-schedules", ratioScheduleList(governanceStore))
 	ops.GET("/holiday-calendars", holidayCalendarList(governanceStore))
 	ops.GET("/holiday-calendars/:id/dates", holidayDateList(governanceStore))
-	ops.GET("/price-versions", priceVersions(governanceStore))
 	ops.GET("/channels", channels(governanceStore))
 	ops.GET("/routing-rules", routingRules(governanceStore))
 	ops.GET("/config-versions", configVersions(governanceStore))
@@ -223,9 +222,6 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.POST("/ratio-versions/:id/publish", requirePermission("operations:price:publish"), publishRatioVersion(governanceStore, store))
 	ops.POST("/ratio-versions/:id/disable", requirePermission("operations:price:publish"), disableRatioVersion(governanceStore, store))
 	ops.POST("/ratio-versions/:id/rollback", requirePermission("operations:price:publish"), rollbackRatioVersion(governanceStore, store))
-	ops.POST("/price-versions", requirePermission("operations:price:submit"), createPriceVersion(governanceStore, store))
-	ops.POST("/price-versions/:id/approve", requirePermission("operations:price:approve"), approvePriceVersion(governanceStore, store))
-	ops.POST("/price-versions/:id/publish", requirePermission("operations:price:publish"), publishPriceVersion(governanceStore, store))
 	ops.POST("/config-versions", requirePermission("operations:release:write"), createConfigVersion(governanceStore, store))
 	ops.POST("/config-versions/:id/approve", requirePermission("operations:release:approve"), approveConfigVersion(governanceStore, store))
 	ops.POST("/config-versions/:id/release", requirePermission("operations:release:write"), releaseConfigVersion(governanceStore, store))
@@ -1018,7 +1014,7 @@ func exportFinanceCenter(store *governance.Store) gin.HandlerFunc {
 		var builder strings.Builder
 		builder.WriteString("type,period_or_order,amount,status,detail\n")
 		for _, bill := range center.Bills {
-			fmt.Fprintf(&builder, "bill,%s,%d,settled,%d requests\n", bill.PeriodStart, bill.Credits, bill.Requests)
+			fmt.Fprintf(&builder, "bill,%s,%d,settled,%d requests\n", bill.PeriodStart, bill.CostCNYMicro, bill.Requests)
 		}
 		for _, order := range center.Orders {
 			fmt.Fprintf(&builder, "order,%s,%d,%s,%s\n", order.OrderNo, order.Amount, order.Status, deref(order.ExternalID))
@@ -1609,84 +1605,6 @@ func signOrganizationPlan(store *governance.Store, auditStore *identity.Store) g
 		auditOperation(auditStore, session, "organization", orgID, "sign_plan", map[string]any{
 			"plan_version_id": request.PlanVersionID, "contract_no": item.ContractNo,
 		})
-		c.JSON(http.StatusOK, gin.H{"item": item})
-	}
-}
-
-func priceVersions(store *governance.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		items, err := store.ListPriceVersions(c.Request.Context(), c.Query("model"))
-		if err != nil {
-			errorResponse(c, http.StatusInternalServerError, "load price versions failed")
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"items": items})
-	}
-}
-
-func createPriceVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		request := struct {
-			Model              string `json:"model" binding:"required,max=64"`
-			InputCreditsPer1K  int64  `json:"input_credits_per_1k" binding:"min=0"`
-			OutputCreditsPer1K int64  `json:"output_credits_per_1k" binding:"min=0"`
-			Reason             string `json:"reason" binding:"required,max=256"`
-		}{}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid request")
-			return
-		}
-		session := current(c)
-		item, err := store.CreatePriceVersion(c.Request.Context(), session.User.ID, request.Model, request.InputCreditsPer1K, request.OutputCreditsPer1K, request.Reason)
-		if err != nil {
-			errorResponse(c, http.StatusInternalServerError, "create price version failed")
-			return
-		}
-		auditOperation(auditStore, session, "price_version", item.ID, "create", map[string]any{"model": item.Model})
-		c.JSON(http.StatusCreated, gin.H{"item": item})
-	}
-}
-
-func approvePriceVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid price version id")
-			return
-		}
-		session := current(c)
-		item, err := store.ApprovePriceVersion(c.Request.Context(), id, session.User.ID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				errorResponse(c, http.StatusConflict, "price version requires a different approver")
-				return
-			}
-			errorResponse(c, http.StatusInternalServerError, "approve price version failed")
-			return
-		}
-		auditOperation(auditStore, session, "price_version", item.ID, "approve", nil)
-		c.JSON(http.StatusOK, gin.H{"item": item})
-	}
-}
-
-func publishPriceVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid price version id")
-			return
-		}
-		session := current(c)
-		item, err := store.PublishPriceVersion(c.Request.Context(), id)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				errorResponse(c, http.StatusConflict, "price version must be approved")
-				return
-			}
-			errorResponse(c, http.StatusInternalServerError, "publish price version failed")
-			return
-		}
-		auditOperation(auditStore, session, "price_version", item.ID, "publish", map[string]any{"model": item.Model})
 		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }

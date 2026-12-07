@@ -54,6 +54,7 @@ type Reservation struct {
 	APIKeyID              int64           `json:"api_key_id"`
 	EstimatedMicroCredits int64           `json:"estimated_micro_credits"`
 	ActualMicroCredits    int64           `json:"actual_micro_credits"`
+	Unit                  string          `json:"unit,omitempty"`
 	Allocations           []Allocation    `json:"allocations"`
 	Status                string          `json:"status"`
 	ExpiresAt             time.Time       `json:"expires_at"`

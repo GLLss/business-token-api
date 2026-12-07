@@ -62,20 +62,20 @@ type OpsDashboard struct {
 }
 
 type OpsModel struct {
-	ID                 int64     `json:"id"`
-	Name               string    `json:"name"`
-	Status             string    `json:"status"`
-	Version            string    `json:"version"`
-	InputCreditsPer1K  int64     `json:"input_credits_per_1k"`
-	OutputCreditsPer1K int64     `json:"output_credits_per_1k"`
-	MonthlyQuotaTokens int64     `json:"monthly_quota_tokens"`
-	MonthlyTokens      int64     `json:"monthly_tokens"`
-	Requests24H        int64     `json:"requests_24h"`
-	ErrorRate          float64   `json:"error_rate"`
-	P95LatencyMS       float64   `json:"p95_latency_ms"`
-	ChannelStatus      string    `json:"channel_status"`
-	ChannelName        string    `json:"channel_name"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID                             int64     `json:"id"`
+	Name                           string    `json:"name"`
+	Status                         string    `json:"status"`
+	Version                        string    `json:"version"`
+	InputPriceMicroYuanPerMillion  int64     `json:"input_price_micro_yuan_per_million"`
+	OutputPriceMicroYuanPerMillion int64     `json:"output_price_micro_yuan_per_million"`
+	MonthlyQuotaTokens             int64     `json:"monthly_quota_tokens"`
+	MonthlyTokens                  int64     `json:"monthly_tokens"`
+	Requests24H                    int64     `json:"requests_24h"`
+	ErrorRate                      float64   `json:"error_rate"`
+	P95LatencyMS                   float64   `json:"p95_latency_ms"`
+	ChannelStatus                  string    `json:"channel_status"`
+	ChannelName                    string    `json:"channel_name"`
+	UpdatedAt                      time.Time `json:"updated_at"`
 }
 
 type OpsOrganization struct {
@@ -177,9 +177,8 @@ func (s *Store) OpsDashboard(ctx context.Context, rangeName string, from, until 
 			COUNT(*) FILTER (WHERE l.status='success'),
 			COUNT(*) FILTER (WHERE l.status<>'success'),
 			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY l.latency_ms),0),
-			COALESCE(SUM(l.total_tokens * COALESCE(p.output_credits_per_1k,0) / 1000.0),0)
+			COALESCE(SUM(l.cost_credits_micro),0)::numeric/1000000
 		FROM request_logs l
-		LEFT JOIN model_prices p ON p.model=l.model
 		WHERE l.created_at >= $2 AND l.created_at < $3
 		GROUP BY 1 ORDER BY 1`, bucket, from, until)
 	if err != nil {
@@ -199,9 +198,8 @@ func (s *Store) OpsDashboard(ctx context.Context, rangeName string, from, until 
 
 	rows, err = s.db.QueryContext(ctx, `
 		SELECT l.model,COUNT(*),
-			COALESCE(SUM(l.total_tokens * COALESCE(p.output_credits_per_1k,0) / 1000.0),0)
+			COALESCE(SUM(l.cost_credits_micro),0)::numeric/1000000
 		FROM request_logs l
-		LEFT JOIN model_prices p ON p.model=l.model
 		WHERE l.created_at >= $1 AND l.created_at < $2
 		GROUP BY l.model ORDER BY 2 DESC LIMIT 8`, from, until)
 	if err != nil {
@@ -273,9 +271,8 @@ func (s *Store) opsSummary(ctx context.Context, from, until time.Time) (OpsDashb
 		return summary, err
 	}
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(l.total_tokens * COALESCE(p.output_credits_per_1k,0) / 1000.0),0)::bigint
+		SELECT COALESCE(SUM(l.cost_credits_micro),0)::numeric/1000000
 		FROM request_logs l
-		LEFT JOIN model_prices p ON p.model=l.model
 		WHERE l.created_at >= $1 AND l.created_at < $2`, from, until).
 		Scan(&summary.CreditsConsumed); err != nil {
 		return summary, err
@@ -286,8 +283,8 @@ func (s *Store) opsSummary(ctx context.Context, from, until time.Time) (OpsDashb
 func (s *Store) OpsModels(ctx context.Context) ([]OpsModel, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.id,m.name,m.status,m.monthly_quota_tokens,
-			COALESCE(p.input_credits_per_1k,0),
-			COALESCE(p.output_credits_per_1k,0),
+			COALESCE(p.input_price_micro_yuan_per_million,0),
+			COALESCE(p.output_price_micro_yuan_per_million,0),
 			COALESCE((SELECT 'v'||v.id FROM model_price_versions v WHERE v.model=m.name AND v.status='active' ORDER BY v.published_at DESC NULLS LAST,v.id DESC LIMIT 1),'v1'),
 			(SELECT COUNT(*) FROM request_logs l WHERE l.model=m.name AND l.created_at>=now()-interval '24 hours'),
 			(SELECT COALESCE(SUM(l.total_tokens),0) FROM request_logs l WHERE l.model=m.name AND l.created_at>=date_trunc('month',now())),
@@ -297,7 +294,7 @@ func (s *Store) OpsModels(ctx context.Context) ([]OpsModel, error) {
 			COALESCE((SELECT c.name FROM routing_rules r JOIN channels c ON c.id=r.channel_id WHERE r.model=m.name ORDER BY r.enabled DESC,r.id DESC LIMIT 1),'未配置渠道'),
 			COALESCE((SELECT v.published_at FROM model_price_versions v WHERE v.model=m.name AND v.status='active' ORDER BY v.published_at DESC NULLS LAST LIMIT 1),m.created_at)
 		FROM models m
-		LEFT JOIN model_prices p ON p.model=m.name
+		LEFT JOIN model_price_versions p ON p.model=m.name AND p.status='active'
 		ORDER BY m.status DESC,m.name`)
 	if err != nil {
 		return nil, err
@@ -308,7 +305,7 @@ func (s *Store) OpsModels(ctx context.Context) ([]OpsModel, error) {
 		item := OpsModel{}
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.Status, &item.MonthlyQuotaTokens,
-			&item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Version,
+			&item.InputPriceMicroYuanPerMillion, &item.OutputPriceMicroYuanPerMillion, &item.Version,
 			&item.Requests24H, &item.MonthlyTokens, &item.P95LatencyMS, &item.ErrorRate,
 			&item.ChannelStatus, &item.ChannelName, &item.UpdatedAt,
 		); err != nil {
@@ -562,12 +559,11 @@ func (s *Store) OpsRecentRequests(ctx context.Context, limit int) ([]OpsRecentRe
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.id,l.request_id,l.trace_id,COALESCE(o.name,'个人 · '||u.display_name),
 			l.model,l.status,l.total_tokens,l.latency_ms,
-			(l.total_tokens * COALESCE(p.output_credits_per_1k,0) / 1000.0),
+			(COALESCE(l.cost_credits_micro,0)::numeric/1000000),
 			l.created_at
 		FROM request_logs l
 		JOIN users u ON u.id=l.user_id
 		LEFT JOIN organizations o ON o.id=l.org_id
-		LEFT JOIN model_prices p ON p.model=l.model
 		ORDER BY l.created_at DESC,l.id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err

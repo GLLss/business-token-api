@@ -4,8 +4,8 @@ import Card from '../components/Card';
 import { request } from '../lib/api';
 
 interface Center {
-  balance: { cash_credits: number; grant_credits: number; frozen_credits: number; total: number; available: number };
-  bills: Array<{ period_start: string; period_end: string; credits: number; requests: number }>;
+  balance: { cash_micro_yuan: number; frozen_micro_yuan: number; total_micro_yuan: number; available_micro_yuan: number };
+  bills: Array<{ period_start: string; period_end: string; cost_cny_micro: number; requests: number }>;
   orders: Array<{ order_no: string; amount: number; status: string; external_id?: string; paid_at?: string }>;
   recharges: Array<{ order_no: string; amount: number; status: string; sync_status: string; external_id?: string; synced_at?: string }>;
 }
@@ -33,14 +33,14 @@ export default function FinanceCenter() {
       </div>
       {error && <p className="form-error">{error}</p>}
       <div className="metric-grid">
-        <Card><span className="metric-label">总余额</span><strong className="metric-value">{center?.balance.total ?? 0}</strong><span className="metric-trend">现金 + 赠金</span></Card>
-        <Card><span className="metric-label">现金余额</span><strong className="metric-value">{center?.balance.cash_credits ?? 0}</strong><span className="metric-trend">充值来源</span></Card>
-        <Card><span className="metric-label">赠金</span><strong className="metric-value">{center?.balance.grant_credits ?? 0}</strong><span className="metric-trend">平台赠送</span></Card>
-        <Card><span className="metric-label">冻结 / 可用</span><strong className="metric-value">{center?.balance.frozen_credits ?? 0} / {center?.balance.available ?? 0}</strong><span className="metric-trend">账实一致</span></Card>
+        <Card><span className="metric-label">总余额（元）</span><strong className="metric-value">{((center?.balance.total_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">充值 + 赠送</span></Card>
+        <Card><span className="metric-label">现金余额（元）</span><strong className="metric-value">{((center?.balance.available_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">充值来源</span></Card>
+        <Card><span className="metric-label">冻结（元）</span><strong className="metric-value">{((center?.balance.frozen_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">预扣与待结算</span></Card>
+        <Card><span className="metric-label">可用余额（元）</span><strong className="metric-value">{((center?.balance.available_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">账实一致</span></Card>
       </div>
       <h2>费用账单</h2><Card>
         <table className="data-table"><thead><tr><th>账期</th><th>费用</th><th>请求数</th></tr></thead><tbody>
-          {center?.bills.map(item => <tr key={item.period_start}><td>{item.period_start.slice(0, 7)}</td><td>{item.credits}</td><td>{item.requests}</td></tr>)}
+          {center?.bills.map(item => <tr key={item.period_start}><td>{item.period_start.slice(0, 7)}</td><td>¥{(item.cost_cny_micro / 1_000_000).toFixed(2)}</td><td>{item.requests}</td></tr>)}
         </tbody></table>
         {!center?.bills.length && <p className="muted">当前账期暂无账单</p>}
       </Card>

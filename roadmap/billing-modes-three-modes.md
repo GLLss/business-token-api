@@ -37,17 +37,19 @@
 - 未用完额度默认月底清零（滚动策略可配置）；支持组织公共池溢出。
 - 席位限流与模型范围随级别递增。
 
-## 2. 统一记账内核（不变）
+## 2. 双轨计费内核（Billing v3 重构）
 
-三种模式共用既有计费引擎，避免三套账务：
+> 2026-12-07 修正：Credits 与模型定价解耦，废除"1元=10万credits"固定汇率。
 
-- 计量单位：`micro_credit`（1 credit = 10^6 micro）。
-- 人民币换算（平台固定汇率）：**1 元 = 100,000 credits**（1 credit = 0.00001 元）。
-  - 模型价格展示：`元/百万Token = micro_credits_per_million / 10^11`。
-  - 充值：`credits = 充值金额(元) × 100,000`。
-  - 该汇率与现有种子价格自洽（如 claude-3.5-sonnet 输入 2.1e12 micro/M = 21 元/M）。
-- 账本：`quota_accounts`，预扣冻结 → 实际结算 → 周期重置，全部走现有幂等链路。
-- 价格/倍率/套餐版本化 + 双人审批 + 快照账单，全部沿用。
+三种模式共用一套账本引擎（`quota_accounts`），但单位分轨：
+
+- **元轨（API 模式）**：充值入 CNY 余额（micro-yuan 存储）；请求成本 = Σ(tokens × 元价格/百万tokens)，整数 ceil。
+- **Credits 轨（Coding/Token Plan）**：订阅获得 Credits 权益（micro-credit 存储）；请求成本 = (输入×Input系数 + 缓存命中×Cached系数 + 输出×Output系数) / 10000。
+- 每请求的计费单位由 API Key 所属套餐模式决定（api→元，coding_plan/token_plan→Credits），不跨单位混扣。
+- 每请求**双成本均落库**（`cost_cny_micro` + `cost_credits_micro`），财务可用统一元口径对账。
+- Credits 与元无固定兑换率：各模型"元/Credits 隐含比价"由其定价与系数决定。
+- MCP 工具计费：调用次数 × 系数（Credits 轨）或 次×单价（元轨），系数配置在 `mcp_tools`。
+- 账本：预扣冻结 → 实际结算 → 周期重置，幂等链路沿用。
 
 ## 3. 数据模型变更（迁移 0019）
 
@@ -155,3 +157,12 @@ token_plan:  [seat:monthly] → [org包] → [余额]
   - 集成测试 `TestSeatIssueProvisionsCodingPlanSeatEntitlements`、`TestTokenPlanSeatIssueCreatesMonthlySeatQuota`（真实 PostgreSQL）。
   - 迁移 up → down → up 通过；`go test ./...`、`go vet ./...`、`npm run build`、前端测试全部通过。
   - HTTP 冒烟：`/api/ops/plans` 返回 7 个套餐（含三模式 5 个种子），coding-pro 版本含 tier/价格/席位模板；模型价格返回 claude ¥21/M、gpt-4o ¥25/M 等元/百万Token 口径。
+
+
+## 8. Billing v3 实施记录（2026-12-07）
+
+- **迁移 0020**：`model_price_versions` 重构为 元价格（micro-yuan/百万tokens）+ 抵扣系数（coeff×1e6，每万tokens）；新增 `mcp_tools`；`quota_accounts.unit`（cny/credit）与约束；`usage_requests`/`billing_transactions`/`request_logs` 增加 `billing_unit` + 双成本列；删除 `model_prices`、`balances`、`plan_entitlements`、`user_subscriptions`、`entitlement_balances`、`booster_packs`、旧 `seat_quotas`、`plans.price_credits`。
+- **引擎**：`pricing.CalculateCNY` / `pricing.CalculateCredits` 双轨；`billingUnit()` 按 Key 套餐模式选择扣费账本；MCP 工具用量从上游 usage 的 `mcp_tools`（数组或 map 形式）解析计费。
+- **种子**：按产品截图配置 GLM-5.4（系数 4.6/1.1/16）、GLM-5.3（6.9/1.7/24）、GLM-5.3-Flash（1.15/0.28/4）与 MiniMax-M4（¥5/¥20/¥0.3）、MiniMax-M3.1-Flash（¥1/¥4/¥0.1）等 11 个模型；MCP 工具（联网搜索/网页读取/开源仓库，1.2/次）。
+- **RPM 结论**：作为套餐"服务权益"保留在套餐配置（与 Credits 额度正交，随级别递增），不折算 Credits。
+- **验证**：双轨成本断言测试（API 模式扣元、Plan 模式扣 Credits、MCP 工具计入两种成本）；迁移 down→up 实测；全量 go/web 测试通过；HTTP 冒烟确认 元/百万tokens 价格与系数展示正确。

@@ -50,14 +50,15 @@ type UsageDetails struct {
 }
 
 type Usage struct {
-	PromptTokens           int64         `json:"prompt_tokens"`
-	CompletionTokens       int64         `json:"completion_tokens"`
-	TotalTokens            int64         `json:"total_tokens"`
-	PromptTokensDetails    *UsageDetails `json:"prompt_tokens_details,omitempty"`
-	CompletionTokenDetails *UsageDetails `json:"completion_tokens_details,omitempty"`
-	CachedTokens           int64         `json:"cached_tokens"`
-	CacheWriteTokens       int64         `json:"cache_write_tokens"`
-	ToolTokens             int64         `json:"tool_tokens"`
+	PromptTokens           int64                `json:"prompt_tokens"`
+	CompletionTokens       int64                `json:"completion_tokens"`
+	TotalTokens            int64                `json:"total_tokens"`
+	PromptTokensDetails    *UsageDetails        `json:"prompt_tokens_details,omitempty"`
+	CompletionTokenDetails *UsageDetails        `json:"completion_tokens_details,omitempty"`
+	CachedTokens           int64                `json:"cached_tokens"`
+	CacheWriteTokens       int64                `json:"cache_write_tokens"`
+	ToolTokens             int64                `json:"tool_tokens"`
+	MCPTools               pricing.ToolCallList `json:"mcp_tools,omitempty"`
 }
 
 type ChatResponse struct {
@@ -89,7 +90,7 @@ type Result struct {
 type Store interface {
 	AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAddr string) (identity.GatewayContext, error)
 	GetModel(ctx context.Context, name string) (Model, error)
-	LoadAccounts(ctx context.Context, owner quota.Owner, seatID *int64) ([]quota.Account, error)
+	LoadAccounts(ctx context.Context, owner quota.Owner, seatID *int64, unit string) ([]quota.Account, error)
 	Reserve(ctx context.Context, requestID, idempotencyKey string, owner quota.Owner, seatID *int64, apiKeyID, estimated int64, accounts []quota.Account) (*quota.Reservation, error)
 	Freeze(ctx context.Context, reservation *quota.Reservation) error
 	Commit(ctx context.Context, reservation quota.Reservation, actual int64) error
@@ -117,6 +118,7 @@ type PriceStore interface {
 	Price(ctx context.Context, model string, priceVersionID int64) (pricing.Price, error)
 	Ratios(ctx context.Context, orgID int64, model, planSelector, seatSelector, scene string) ([]pricing.Ratio, error)
 	ResolveScene(ctx context.Context, orgID int64, at time.Time) (pricing.SceneResolution, error)
+	ToolCoeffs(ctx context.Context, names []string) (map[string]pricing.ToolCoeff, error)
 }
 
 type Metrics struct {
@@ -286,12 +288,13 @@ func (s *Service) prepare(ctx context.Context, apiKey, clientIP string, request 
 		SeatTPS: gatewayCtx.Limits.SeatTPS, SeatTPM: gatewayCtx.Limits.SeatTPM, SeatConcurrency: gatewayCtx.Limits.SeatConcurrency,
 		KeyRPM: gatewayCtx.Limits.KeyRPM, KeyTPM: gatewayCtx.Limits.KeyTPM, KeyConcurrency: gatewayCtx.Limits.KeyConcurrency,
 	}
-	accounts, err := s.store.LoadAccounts(ctx, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat))
+	unit := billingUnit(gatewayCtx)
+	accounts, err := s.store.LoadAccounts(ctx, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat), unit)
 	if err != nil {
 		return gatewayCtx, model, decision, limits, nil, gatewayResult(http.StatusInternalServerError, "QUOTA_ERROR", "quota unavailable", requestID, traceID)
 	}
-	estimatedCredits := s.estimateCredits(ctx, gatewayCtx, request, estimatedTokens, decision)
-	reservation, err := s.store.Reserve(ctx, requestID, idempotencyKey, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimatedCredits, accounts)
+	estimatedCost := s.estimateCost(ctx, gatewayCtx, request, estimatedTokens, decision, unit)
+	reservation, err := s.store.Reserve(ctx, requestID, idempotencyKey, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimatedCost, accounts)
 	if errors.Is(err, quota.ErrInsufficientCredits) {
 		return gatewayCtx, model, decision, limits, nil, gatewayResult(http.StatusPaymentRequired, "CREDITS_INSUFFICIENT", "credits insufficient", requestID, traceID)
 	}
@@ -299,6 +302,7 @@ func (s *Service) prepare(ctx context.Context, apiKey, clientIP string, request 
 		return gatewayCtx, model, decision, limits, nil, gatewayResult(http.StatusInternalServerError, "QUOTA_ERROR", "quota reservation failed", requestID, traceID)
 	}
 	reservation.UserID = gatewayCtx.User.ID
+	reservation.Unit = unit
 	if err := s.store.Freeze(ctx, reservation); err != nil {
 		s.logger.Error("gateway quota freeze failed", map[string]any{"request_id": requestID, "error": err.Error()})
 		_ = s.store.Release(ctx, *reservation)
@@ -387,7 +391,7 @@ func (s *Service) RelayChat(ctx context.Context, apiKey, clientIP string, reques
 		return Result{HTTPStatus: response.StatusCode, Body: errorBody, RequestID: requestID, TraceID: traceID, Decision: decision, Headers: map[string]string{"X-Gateway-Request-Id": requestID, "X-Gateway-Trace-Id": traceID}}
 	}
 	usage := usageFromResponse(chatResponse.Usage)
-	base, final, priceVersion, ratioVersion, priceSnapshot := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
+	billing := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
 	usageRequest.Status = "success"
 	usageRequest.UpstreamStatus = &response.StatusCode
 	usageRequest.InputTokens = usage.PromptTokens
@@ -396,16 +400,12 @@ func (s *Service) RelayChat(ctx context.Context, apiKey, clientIP string, reques
 	usageRequest.CacheWriteTokens = usage.CacheWriteTokens
 	usageRequest.ToolTokens = usage.ToolTokens
 	usageRequest.TotalTokens = usage.TotalTokens
-	usageRequest.BaseMicroCredits = base
-	usageRequest.FinalMicroCredits = final
-	usageRequest.PriceVersion = priceVersion
-	usageRequest.RatioVersion = ratioVersion
-	usageRequest.PriceSnapshot = priceSnapshot
+	billing.applyTo(&usageRequest)
 	usageRequest.BillingStatus = "pending"
 	if s.limiter != nil {
 		s.limiter.AdjustTPM(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimateTokens(request), usage.TotalTokens)
 	}
-	if err := s.ensureReservation(ctx, gatewayCtx, reservation, final); err != nil {
+	if err := s.ensureReservation(ctx, gatewayCtx, reservation, billing.final); err != nil {
 		usageRequest.Status = "billing_uncertain"
 		usageRequest.ErrorCode = "QUOTA_TOPUP_FAILED"
 		usageRequest.Error = err.Error()
@@ -414,9 +414,9 @@ func (s *Service) RelayChat(ctx context.Context, apiKey, clientIP string, reques
 		return gatewayResult(http.StatusInternalServerError, "BILLING_ERROR", "billing finalization failed", requestID, traceID)
 	}
 	if reservation.EstimatedMicroCredits > 0 {
-		reservation.Allocations = allocate(reservation.Allocations, final)
+		reservation.Allocations = allocate(reservation.Allocations, billing.final)
 	}
-	if err := s.store.Commit(ctx, *reservation, final); err != nil {
+	if err := s.store.Commit(ctx, *reservation, billing.final); err != nil {
 		usageRequest.Status = "billing_uncertain"
 		usageRequest.ErrorCode = "BILLING_COMMIT_FAILED"
 		usageRequest.Error = err.Error()
@@ -527,20 +527,16 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 			usageRequest.FirstTokenLatencyMS = intPointer(firstToken)
 			usageRequest.InputTokens = usage.PromptTokens
 			usageRequest.OutputTokens = usage.CompletionTokens
-			base, final, priceVersion, ratioVersion, priceSnapshot := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
+			billing := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
 			usageRequest.CachedTokens = usage.CachedTokens
 			usageRequest.CacheWriteTokens = usage.CacheWriteTokens
 			usageRequest.ToolTokens = usage.ToolTokens
 			usageRequest.TotalTokens = usage.TotalTokens
-			usageRequest.BaseMicroCredits = base
-			usageRequest.FinalMicroCredits = final
-			usageRequest.PriceVersion = priceVersion
-			usageRequest.RatioVersion = ratioVersion
-			usageRequest.PriceSnapshot = priceSnapshot
+			billing.applyTo(&usageRequest)
 			usageRequest.BillingStatus = "pending"
 			if usage.TotalTokens > 0 && reservation.EstimatedMicroCredits > 0 {
-				reservation.Allocations = allocate(reservation.Allocations, final)
-				if err := s.store.Commit(ctx, *reservation, final); err == nil {
+				reservation.Allocations = allocate(reservation.Allocations, billing.final)
+				if err := s.store.Commit(ctx, *reservation, billing.final); err == nil {
 					usageRequest.BillingStatus = "committed"
 				}
 			} else {
@@ -570,7 +566,7 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 		errorCode = "USAGE_MISSING"
 		errorMessage = "stream completed without usage"
 	}
-	base, final, priceVersion, ratioVersion, priceSnapshot := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
+	billing := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
 	upstreamStatus := response.StatusCode
 	usageRequest.Status = status
 	usageRequest.UpstreamStatus = &upstreamStatus
@@ -585,11 +581,7 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 	usageRequest.CacheWriteTokens = usage.CacheWriteTokens
 	usageRequest.ToolTokens = usage.ToolTokens
 	usageRequest.TotalTokens = usage.TotalTokens
-	usageRequest.BaseMicroCredits = base
-	usageRequest.FinalMicroCredits = final
-	usageRequest.PriceVersion = priceVersion
-	usageRequest.RatioVersion = ratioVersion
-	usageRequest.PriceSnapshot = priceSnapshot
+	billing.applyTo(&usageRequest)
 	s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
 	if s.limiter != nil {
 		s.limiter.AdjustTPM(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimateTokens(request), usage.TotalTokens)
@@ -601,9 +593,9 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 		return Result{HTTPStatus: http.StatusOK, RequestID: requestID, TraceID: traceID, Decision: decision, Headers: map[string]string{"X-Gateway-Request-Id": requestID, "X-Gateway-Trace-Id": traceID}}
 	}
 	if reservation.EstimatedMicroCredits > 0 {
-		reservation.Allocations = allocate(reservation.Allocations, final)
+		reservation.Allocations = allocate(reservation.Allocations, billing.final)
 	}
-	if err := s.store.Commit(ctx, *reservation, final); err != nil {
+	if err := s.store.Commit(ctx, *reservation, billing.final); err != nil {
 		usageRequest.Status = "billing_uncertain"
 		usageRequest.ErrorCode = "BILLING_COMMIT_FAILED"
 		usageRequest.Error = err.Error()
@@ -616,50 +608,110 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 	return Result{HTTPStatus: http.StatusOK, RequestID: requestID, TraceID: traceID, Decision: decision, Headers: map[string]string{"X-Gateway-Request-Id": requestID, "X-Gateway-Trace-Id": traceID}}
 }
 
-func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayContext, model string, usage Usage, decision RouteDecision) (int64, int64, string, string, map[string]any) {
-	if s.prices == nil {
-		price := pricing.Price{Version: "fallback-v1"}
-		base, final := pricing.Calculate(usageToPricing(usage), price, nil)
-		return base, final, "fallback-v1", "ratio-v1", nil
+// requestBilling carries the dual-track cost of one request. unit selects the
+// ledger that is actually charged; both unit costs are always recorded.
+type requestBilling struct {
+	unit         string
+	base         int64
+	final        int64
+	costCNY      int64
+	costCredits  int64
+	priceVersion string
+	ratioVersion string
+	snapshot     map[string]any
+}
+
+func (b *requestBilling) applyTo(request *identity.UsageRequest) {
+	if b == nil {
+		return
 	}
-	price, err := s.prices.Price(ctx, model, decision.PriceVersionID)
-	if err != nil {
-		price = pricing.Price{Version: "fallback-v1"}
+	request.BaseMicroCredits = b.base
+	request.FinalMicroCredits = b.final
+	request.BillingUnit = b.unit
+	request.CostCNYMicro = b.costCNY
+	request.CostCreditsMicro = b.costCredits
+	request.PriceVersion = b.priceVersion
+	request.RatioVersion = b.ratioVersion
+	request.PriceSnapshot = b.snapshot
+}
+
+func toolNames(tools pricing.ToolCallList) []string {
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if tool.Name != "" {
+			names = append(names, tool.Name)
+		}
 	}
-	planSelector := billingMode(gatewayCtx)
-	seatSelector := "none"
-	if gatewayCtx.Seat != nil {
-		seatSelector = gatewayCtx.Seat.SeatType
+	return names
+}
+
+func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayContext, model string, usage Usage, decision RouteDecision) *requestBilling {
+	price := pricing.Price{Version: "fallback-v1"}
+	ratios := []pricing.Ratio{}
+	if s.prices != nil {
+		if loaded, err := s.prices.Price(ctx, model, decision.PriceVersionID); err == nil {
+			price = loaded
+		}
+		planSelector := billingMode(gatewayCtx)
+		seatSelector := "none"
+		if gatewayCtx.Seat != nil {
+			seatSelector = gatewayCtx.Seat.SeatType
+		}
+		resolution := s.sceneResolution(ctx, gatewayCtx)
+		if loaded, err := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), model, planSelector, seatSelector, resolution.Scene); err == nil {
+			ratios = loaded
+		}
+		if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroUnit {
+			ratios = append(ratios, pricing.Ratio{Version: fmt.Sprintf("binding:%d:v%d", decision.BindingID, decision.RatioMicro), Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
+		}
 	}
-	resolution := s.sceneResolution(ctx, gatewayCtx)
-	ratios, err := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), model, planSelector, seatSelector, resolution.Scene)
-	if err != nil {
-		ratios = nil
+	tools := usage.MCPTools
+	toolCoeffs, _ := s.prices.ToolCoeffs(ctx, toolNames(tools))
+	tokenUsage := usageToPricing(usage)
+	baseCNY, finalCNY := pricing.CalculateCNY(tokenUsage, tools, price, toolCoeffs, ratios)
+	baseCredits, finalCredits := pricing.CalculateCredits(tokenUsage, tools, price, toolCoeffs, ratios)
+
+	unit := billingUnit(gatewayCtx)
+	base, final := baseCNY, finalCNY
+	if unit == quota.UnitCredit {
+		base, final = baseCredits, finalCredits
 	}
-	if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroCredit {
-		ratios = append(ratios, pricing.Ratio{Version: fmt.Sprintf("binding:%d:v%d", decision.BindingID, decision.RatioMicro), Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
+
+	price.Version = pricing.Version(price, ratios)
+	snapshot := pricing.Snapshot(price, ratios)
+	if s.prices != nil {
+		resolution := s.sceneResolution(ctx, gatewayCtx)
+		snapshot["scene"] = resolution.Scene
+		snapshot["scene_timezone"] = resolution.Timezone
+		if resolution.ScheduleID > 0 {
+			snapshot["scene_schedule_id"] = resolution.ScheduleID
+		}
 	}
-	base, final := pricing.Calculate(usageToPricing(usage), price, ratios)
-	if decision.PriceVersionID > 0 {
-		price.ID = decision.PriceVersionID
-		price.Version = fmt.Sprintf("model:%s:v%d", model, decision.PriceVersionID)
+	if len(tools) > 0 {
+		snapshot["mcp_tools"] = tools
 	}
-	requestPrice := price
-	requestPrice.Version = pricing.Version(price, ratios)
-	snapshot := pricing.Snapshot(requestPrice, ratios)
-	snapshot["scene"] = resolution.Scene
-	snapshot["scene_timezone"] = resolution.Timezone
-	if resolution.ScheduleID > 0 {
-		snapshot["scene_schedule_id"] = resolution.ScheduleID
+	return &requestBilling{
+		unit: unit, base: base, final: final,
+		costCNY: finalCNY, costCredits: finalCredits,
+		priceVersion: price.Version, ratioVersion: pricing.RatioVersion(ratios),
+		snapshot: snapshot,
 	}
-	return base, final, requestPrice.Version, pricing.RatioVersion(ratios), snapshot
+}
+
+// billingUnit selects the ledger unit for a request: API pay-as-you-go keys
+// spend CNY from cash balances, Coding/Token plan keys spend credits.
+func billingUnit(gateway identity.GatewayContext) string {
+	if gateway.Contract != nil && gateway.Contract.BillingMode == "api" {
+		return quota.UnitCNY
+	}
+	return quota.UnitCredit
 }
 
 func (s *Service) ensureReservation(ctx context.Context, gatewayCtx identity.GatewayContext, reservation *quota.Reservation, actual int64) error {
 	if actual <= reservation.EstimatedMicroCredits {
 		return nil
 	}
-	accounts, err := s.store.LoadAccounts(ctx, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat))
+	accounts, err := s.store.LoadAccounts(ctx, gatewayOwner(gatewayCtx), seatPointer(gatewayCtx.Seat), reservation.Unit)
 	if err != nil {
 		return err
 	}
@@ -689,24 +741,28 @@ func (s *Service) releaseConcurrency(ctx context.Context, owner ratelimit.Scope,
 	}
 }
 
-func (s *Service) estimateCredits(ctx context.Context, gatewayCtx identity.GatewayContext, request ChatRequest, estimatedTokens int64, decision RouteDecision) int64 {
+func (s *Service) estimateCost(ctx context.Context, gatewayCtx identity.GatewayContext, request ChatRequest, estimatedTokens int64, decision RouteDecision, unit string) int64 {
 	if s.prices == nil {
-		return (int64(len(mustJSON(request)))/4 + maxTokens(request)) * 1000000
+		return 0
 	}
 	price, err := s.prices.Price(ctx, request.Model, decision.PriceVersionID)
 	if err != nil {
-		return int64(estimatedTokens) * 1000000
+		return 0
 	}
 	resolution := s.sceneResolution(ctx, gatewayCtx)
 	ratios, _ := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), request.Model, billingMode(gatewayCtx), "none", resolution.Scene)
-	if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroCredit {
+	if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroUnit {
 		ratios = append(ratios, pricing.Ratio{Version: "binding-estimate", Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
 	}
 	usage := TokenEstimate{InputTokens: estimatedTokens / 2, OutputTokens: maxTokens(request)}
 	if usage.InputTokens < usage.OutputTokens {
 		usage.InputTokens = usage.OutputTokens
 	}
-	_, final := pricing.Calculate(usage, price, ratios)
+	if unit == quota.UnitCNY {
+		_, final := pricing.CalculateCNY(usage, nil, price, nil, ratios)
+		return final
+	}
+	_, final := pricing.CalculateCredits(usage, nil, price, nil, ratios)
 	return final
 }
 
@@ -764,6 +820,7 @@ func addUsage(left, right Usage) Usage {
 	left.CachedTokens += right.CachedTokens
 	left.CacheWriteTokens += right.CacheWriteTokens
 	left.ToolTokens += right.ToolTokens
+	left.MCPTools = append(left.MCPTools, right.MCPTools...)
 	return left
 }
 func parseStreamUsage(body []byte) (Usage, error) {
@@ -1022,12 +1079,11 @@ func (s *Service) RelayAnthropicStream(ctx context.Context, apiKey, clientIP str
 			usageRequest.LatencyMS = int(time.Since(start).Milliseconds())
 			usageRequest.FirstTokenLatencyMS = intPointer(firstToken)
 			fillUsage(usageRequest, usage)
-			base, final, priceVersion, ratioVersion, priceSnapshot := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
-			usageRequest.BaseMicroCredits, usageRequest.FinalMicroCredits = base, final
-			usageRequest.PriceVersion, usageRequest.RatioVersion, usageRequest.PriceSnapshot = priceVersion, ratioVersion, priceSnapshot
+			billing := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
+			billing.applyTo(&usageRequest)
 			if usage.TotalTokens > 0 && reservation.EstimatedMicroCredits > 0 {
-				reservation.Allocations = allocate(reservation.Allocations, final)
-				if err := s.store.Commit(ctx, *reservation, final); err == nil {
+				reservation.Allocations = allocate(reservation.Allocations, billing.final)
+				if err := s.store.Commit(ctx, *reservation, billing.final); err == nil {
 					usageRequest.BillingStatus = "committed"
 				} else {
 					usageRequest.BillingStatus = "pending"
@@ -1042,15 +1098,14 @@ func (s *Service) RelayAnthropicStream(ctx context.Context, apiKey, clientIP str
 		writer.Flush()
 	}
 	status, errorCode, errorMessage, disconnected := nativeStreamEnd(scanner.Err(), received, completed, usage)
-	base, final, priceVersion, ratioVersion, priceSnapshot := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
+	billing := s.calculate(ctx, gatewayCtx, model.Name, usage, decision)
 	upstreamStatus := response.StatusCode
 	usageRequest.Status, usageRequest.UpstreamStatus, usageRequest.ErrorCode, usageRequest.Error = status, &upstreamStatus, errorCode, errorMessage
 	usageRequest.LatencyMS = int(time.Since(start).Milliseconds())
 	usageRequest.FirstTokenLatencyMS = intPointer(firstToken)
 	usageRequest.UpstreamDisconnected = disconnected
 	fillUsage(usageRequest, usage)
-	usageRequest.BaseMicroCredits, usageRequest.FinalMicroCredits = base, final
-	usageRequest.PriceVersion, usageRequest.RatioVersion, usageRequest.PriceSnapshot = priceVersion, ratioVersion, priceSnapshot
+	billing.applyTo(&usageRequest)
 	s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
 	if s.limiter != nil {
 		s.limiter.AdjustTPM(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimateTokens(estimate), usage.TotalTokens)
@@ -1062,9 +1117,9 @@ func (s *Service) RelayAnthropicStream(ctx context.Context, apiKey, clientIP str
 		return Result{HTTPStatus: http.StatusOK, RequestID: requestID, TraceID: traceID, Decision: decision, Headers: map[string]string{"X-Gateway-Request-Id": requestID, "X-Gateway-Trace-Id": traceID}}
 	}
 	if reservation.EstimatedMicroCredits > 0 {
-		reservation.Allocations = allocate(reservation.Allocations, final)
+		reservation.Allocations = allocate(reservation.Allocations, billing.final)
 	}
-	if err := s.store.Commit(ctx, *reservation, final); err != nil {
+	if err := s.store.Commit(ctx, *reservation, billing.final); err != nil {
 		usageRequest.Status = "billing_uncertain"
 		usageRequest.ErrorCode = "BILLING_COMMIT_FAILED"
 		usageRequest.Error = err.Error()
@@ -1192,19 +1247,15 @@ func failedUpstreamResult(ctx context.Context, service *Service, gatewayCtx iden
 
 func completeNativeSuccess(ctx context.Context, service *Service, gatewayCtx identity.GatewayContext, reservation *quota.Reservation, request identity.UsageRequest, estimate ChatRequest, usage Usage, decision RouteDecision, limits ratelimit.GatewayLimits, body []byte, requestID, traceID string) Result {
 	owner := gatewayOwnerScope(gatewayCtx)
-	base, final, priceVersion, ratioVersion, priceSnapshot := service.calculate(ctx, gatewayCtx, request.Model, usage, decision)
+	billing := service.calculate(ctx, gatewayCtx, request.Model, usage, decision)
 	request.Status = "success"
 	fillUsage(request, usage)
-	request.BaseMicroCredits = base
-	request.FinalMicroCredits = final
-	request.PriceVersion = priceVersion
-	request.RatioVersion = ratioVersion
-	request.PriceSnapshot = priceSnapshot
+	billing.applyTo(&request)
 	request.BillingStatus = "pending"
 	if service.limiter != nil {
 		service.limiter.AdjustTPM(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID, estimateTokens(estimate), usage.TotalTokens)
 	}
-	if err := service.ensureReservation(ctx, gatewayCtx, reservation, final); err != nil {
+	if err := service.ensureReservation(ctx, gatewayCtx, reservation, billing.final); err != nil {
 		request.Status = "billing_uncertain"
 		request.ErrorCode = "QUOTA_TOPUP_FAILED"
 		request.Error = err.Error()
@@ -1213,9 +1264,9 @@ func completeNativeSuccess(ctx context.Context, service *Service, gatewayCtx ide
 		return gatewayResult(http.StatusInternalServerError, "BILLING_ERROR", "billing finalization failed", requestID, traceID)
 	}
 	if reservation.EstimatedMicroCredits > 0 {
-		reservation.Allocations = allocate(reservation.Allocations, final)
+		reservation.Allocations = allocate(reservation.Allocations, billing.final)
 	}
-	if err := service.store.Commit(ctx, *reservation, final); err != nil {
+	if err := service.store.Commit(ctx, *reservation, billing.final); err != nil {
 		request.Status = "billing_uncertain"
 		request.ErrorCode = "BILLING_COMMIT_FAILED"
 		request.Error = err.Error()

@@ -11,6 +11,7 @@ import (
 
 	"business-token-api/internal/identity"
 	"business-token-api/internal/modelcatalog"
+	"business-token-api/internal/pricing"
 )
 
 var catalogAuditStore *identity.Store
@@ -308,14 +309,18 @@ func catalogPriceVersions(store *modelcatalog.Store) gin.HandlerFunc {
 
 func createCatalogPriceVersion(store *modelcatalog.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Prices are authored in CNY per million tokens; credit coefficients in
+		// credits per 10k tokens. The server converts both into integer micro units.
 		request := struct {
-			InputMicroPerMillion      int64      `json:"input_micro_credits_per_million" binding:"min=0"`
-			OutputMicroPerMillion     int64      `json:"output_micro_credits_per_million" binding:"min=0"`
-			CacheReadMicroPerMillion  int64      `json:"cache_read_micro_credits_per_million" binding:"min=0"`
-			CacheWriteMicroPerMillion int64      `json:"cache_write_micro_credits_per_million" binding:"min=0"`
-			ToolMicroPerMillion       int64      `json:"tool_micro_credits_per_million" binding:"min=0"`
-			Reason                    string     `json:"reason" binding:"required,max=256"`
-			EffectiveAt               *time.Time `json:"effective_at"`
+			InputCNYPerMillion      float64    `json:"input_cny_per_million" binding:"min=0"`
+			OutputCNYPerMillion     float64    `json:"output_cny_per_million" binding:"min=0"`
+			CacheReadCNYPerMillion  float64    `json:"cache_read_cny_per_million" binding:"min=0"`
+			CacheWriteCNYPerMillion float64    `json:"cache_write_cny_per_million" binding:"min=0"`
+			InputCreditCoeff        float64    `json:"input_credit_coeff" binding:"min=0"`
+			CachedInputCreditCoeff  float64    `json:"cached_input_credit_coeff" binding:"min=0"`
+			OutputCreditCoeff       float64    `json:"output_credit_coeff" binding:"min=0"`
+			Reason                  string     `json:"reason" binding:"required,max=256"`
+			EffectiveAt             *time.Time `json:"effective_at"`
 		}{}
 		if err := c.ShouldBindJSON(&request); err != nil {
 			errorResponse(c, http.StatusBadRequest, "invalid price version request")
@@ -326,10 +331,15 @@ func createCatalogPriceVersion(store *modelcatalog.Store) gin.HandlerFunc {
 			return
 		}
 		version, err := store.CreatePriceVersion(c.Request.Context(), modelcatalog.CreatePriceInput{
-			ModelID: item.ModelID, InputMicroPerMillion: request.InputMicroPerMillion,
-			OutputMicroPerMillion: request.OutputMicroPerMillion, CacheReadMicroPerMillion: request.CacheReadMicroPerMillion,
-			CacheWriteMicroPerMillion: request.CacheWriteMicroPerMillion, ToolMicroPerMillion: request.ToolMicroPerMillion,
-			Reason: request.Reason, CreatedBy: current(c).User.ID, EffectiveAt: request.EffectiveAt})
+			ModelID:                            item.ModelID,
+			InputPriceMicroYuanPerMillion:      pricing.MicroYuanFromCNY(request.InputCNYPerMillion),
+			OutputPriceMicroYuanPerMillion:     pricing.MicroYuanFromCNY(request.OutputCNYPerMillion),
+			CacheReadPriceMicroYuanPerMillion:  pricing.MicroYuanFromCNY(request.CacheReadCNYPerMillion),
+			CacheWritePriceMicroYuanPerMillion: pricing.MicroYuanFromCNY(request.CacheWriteCNYPerMillion),
+			InputCreditCoeffMicro:              pricing.CoeffMicroFromFloat(request.InputCreditCoeff),
+			CachedInputCreditCoeffMicro:        pricing.CoeffMicroFromFloat(request.CachedInputCreditCoeff),
+			OutputCreditCoeffMicro:             pricing.CoeffMicroFromFloat(request.OutputCreditCoeff),
+			Reason:                             request.Reason, CreatedBy: current(c).User.ID, EffectiveAt: request.EffectiveAt})
 		if respondCatalogError(c, err, "price version") {
 			return
 		}

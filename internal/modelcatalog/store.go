@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"business-token-api/internal/pricing"
 )
+
+func coeffFromMicro(micro int64) float64 { return pricing.CoeffFromMicro(micro) }
 
 var (
 	ErrNotFound  = errors.New("model catalog item not found")
@@ -28,9 +32,10 @@ func (s *Store) ListModels(ctx context.Context) ([]Model, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.id,m.name,m.display_name,array_to_string(m.protocols,','),m.status,m.created_at,m.updated_at,
 		       COUNT(DISTINCT b.id),
-		       p.id,p.version_no,p.input_micro_credits_per_million,p.output_micro_credits_per_million,
-		       p.cache_read_micro_credits_per_million,p.cache_write_micro_credits_per_million,
-		       p.tool_micro_credits_per_million,p.status,p.reason,p.effective_at,p.created_at,p.published_at
+		       p.id,p.version_no,p.input_price_micro_yuan_per_million,p.output_price_micro_yuan_per_million,
+		       p.cache_read_price_micro_yuan_per_million,p.cache_write_price_micro_yuan_per_million,
+		       p.input_credit_coeff_micro,p.cached_input_credit_coeff_micro,p.output_credit_coeff_micro,
+		       p.status,p.reason,p.effective_at,p.created_at,p.published_at
 		FROM models m
 		LEFT JOIN model_channel_bindings b ON b.model_id=m.id
 		LEFT JOIN model_price_versions p ON p.model=m.name AND p.status='active'
@@ -58,9 +63,10 @@ func (s *Store) GetModel(ctx context.Context, modelID string) (Model, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT m.id,m.name,m.display_name,array_to_string(m.protocols,','),m.status,m.created_at,m.updated_at,
 		       COUNT(DISTINCT b.id),
-		       p.id,p.version_no,p.input_micro_credits_per_million,p.output_micro_credits_per_million,
-		       p.cache_read_micro_credits_per_million,p.cache_write_micro_credits_per_million,
-		       p.tool_micro_credits_per_million,p.status,p.reason,p.effective_at,p.created_at,p.published_at
+		       p.id,p.version_no,p.input_price_micro_yuan_per_million,p.output_price_micro_yuan_per_million,
+		       p.cache_read_price_micro_yuan_per_million,p.cache_write_price_micro_yuan_per_million,
+		       p.input_credit_coeff_micro,p.cached_input_credit_coeff_micro,p.output_credit_coeff_micro,
+		       p.status,p.reason,p.effective_at,p.created_at,p.published_at
 		FROM models m
 		LEFT JOIN model_channel_bindings b ON b.model_id=m.id
 		LEFT JOIN model_price_versions p ON p.model=m.name AND p.status='active'
@@ -109,13 +115,15 @@ func scanModel(row scanner) (Model, error) {
 
 func scanModelValues(row scanner, item *Model) error {
 	var protocols string
-	var activePriceID, versionNo, input, output, cacheRead, cacheWrite, tool sql.NullInt64
+	var activePriceID, versionNo, input, output, cacheRead, cacheWrite sql.NullInt64
+	var inputCoeff, cachedCoeff, outputCoeff sql.NullInt64
 	var priceStatus, reason sql.NullString
 	var effectiveAt, priceCreated sql.NullTime
 	var publishedAt sql.NullTime
 	if err := row.Scan(&item.ID, &item.ModelID, &item.DisplayName, &protocols, &item.Status,
 		&item.CreatedAt, &item.UpdatedAt, &item.BindingCount,
-		&activePriceID, &versionNo, &input, &output, &cacheRead, &cacheWrite, &tool,
+		&activePriceID, &versionNo, &input, &output, &cacheRead, &cacheWrite,
+		&inputCoeff, &cachedCoeff, &outputCoeff,
 		&priceStatus, &reason, &effectiveAt, &priceCreated, &publishedAt); err != nil {
 		return err
 	}
@@ -123,9 +131,11 @@ func scanModelValues(row scanner, item *Model) error {
 	if activePriceID.Valid {
 		item.ActivePrice = &Price{
 			ID: activePriceID.Int64, ModelID: item.ModelID, VersionNo: versionNo.Int64,
-			InputMicroPerMillion: input.Int64, OutputMicroPerMillion: output.Int64,
-			CacheReadMicroPerMillion: cacheRead.Int64, CacheWriteMicroPerMillion: cacheWrite.Int64,
-			ToolMicroPerMillion: tool.Int64, Status: priceStatus.String, Reason: reason.String,
+			InputPriceMicroYuanPerMillion: input.Int64, OutputPriceMicroYuanPerMillion: output.Int64,
+			CacheReadPriceMicroYuanPerMillion: cacheRead.Int64, CacheWritePriceMicroYuanPerMillion: cacheWrite.Int64,
+			InputCreditCoeff: coeffFromMicro(inputCoeff.Int64), CachedInputCreditCoeff: coeffFromMicro(cachedCoeff.Int64),
+			OutputCreditCoeff: coeffFromMicro(outputCoeff.Int64),
+			Status:            priceStatus.String, Reason: reason.String,
 			EffectiveAt: effectiveAt.Time, CreatedAt: priceCreated.Time,
 		}
 		if publishedAt.Valid {
@@ -518,8 +528,9 @@ func (s *Store) getBinding(ctx context.Context, id int64) (Binding, error) {
 }
 
 func (s *Store) ListPriceVersions(ctx context.Context, modelID string) ([]Price, error) {
-	query := `SELECT id,model,version_no,input_micro_credits_per_million,output_micro_credits_per_million,
-	          cache_read_micro_credits_per_million,cache_write_micro_credits_per_million,tool_micro_credits_per_million,
+	query := `SELECT id,model,version_no,input_price_micro_yuan_per_million,output_price_micro_yuan_per_million,
+	          cache_read_price_micro_yuan_per_million,cache_write_price_micro_yuan_per_million,
+	          input_credit_coeff_micro,cached_input_credit_coeff_micro,output_credit_coeff_micro,
 	          status,reason,effective_at,created_at,published_at FROM model_price_versions`
 	args := []any{}
 	if modelID != "" {
@@ -535,20 +546,27 @@ func (s *Store) ListPriceVersions(ctx context.Context, modelID string) ([]Price,
 	items := []Price{}
 	for rows.Next() {
 		item := Price{}
-		if err := rows.Scan(&item.ID, &item.ModelID, &item.VersionNo, &item.InputMicroPerMillion,
-			&item.OutputMicroPerMillion, &item.CacheReadMicroPerMillion, &item.CacheWriteMicroPerMillion,
-			&item.ToolMicroPerMillion, &item.Status, &item.Reason, &item.EffectiveAt, &item.CreatedAt,
+		var inputCoeff, cachedCoeff, outputCoeff int64
+		if err := rows.Scan(&item.ID, &item.ModelID, &item.VersionNo,
+			&item.InputPriceMicroYuanPerMillion, &item.OutputPriceMicroYuanPerMillion,
+			&item.CacheReadPriceMicroYuanPerMillion, &item.CacheWritePriceMicroYuanPerMillion,
+			&inputCoeff, &cachedCoeff, &outputCoeff,
+			&item.Status, &item.Reason, &item.EffectiveAt, &item.CreatedAt,
 			&item.PublishedAt); err != nil {
 			return nil, err
 		}
+		item.InputCreditCoeff = coeffFromMicro(inputCoeff)
+		item.CachedInputCreditCoeff = coeffFromMicro(cachedCoeff)
+		item.OutputCreditCoeff = coeffFromMicro(outputCoeff)
 		items = append(items, item)
 	}
 	return items, rows.Err()
 }
 
 func (s *Store) CreatePriceVersion(ctx context.Context, input CreatePriceInput) (Price, error) {
-	if input.InputMicroPerMillion < 0 || input.OutputMicroPerMillion < 0 ||
-		input.CacheReadMicroPerMillion < 0 || input.CacheWriteMicroPerMillion < 0 || input.ToolMicroPerMillion < 0 {
+	if input.InputPriceMicroYuanPerMillion < 0 || input.OutputPriceMicroYuanPerMillion < 0 ||
+		input.CacheReadPriceMicroYuanPerMillion < 0 || input.CacheWritePriceMicroYuanPerMillion < 0 ||
+		input.InputCreditCoeffMicro < 0 || input.CachedInputCreditCoeffMicro < 0 || input.OutputCreditCoeffMicro < 0 {
 		return Price{}, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -577,22 +595,26 @@ func (s *Store) CreatePriceVersion(ctx context.Context, input CreatePriceInput) 
 	}
 	item := Price{ModelID: input.ModelID, VersionNo: versionNo}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO model_price_versions(model,version_no,input_micro_credits_per_million,output_micro_credits_per_million,
-			cache_read_micro_credits_per_million,cache_write_micro_credits_per_million,tool_micro_credits_per_million,
+		INSERT INTO model_price_versions(model,version_no,input_price_micro_yuan_per_million,output_price_micro_yuan_per_million,
+			cache_read_price_micro_yuan_per_million,cache_write_price_micro_yuan_per_million,
+			input_credit_coeff_micro,cached_input_credit_coeff_micro,output_credit_coeff_micro,
 			status,reason,effective_at,created_by)
-		VALUES($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10,$11,$12)
 		RETURNING id,status,created_at`,
-		item.ModelID, versionNo, input.InputMicroPerMillion, input.OutputMicroPerMillion,
-		input.CacheReadMicroPerMillion, input.CacheWriteMicroPerMillion, input.ToolMicroPerMillion,
+		item.ModelID, versionNo, input.InputPriceMicroYuanPerMillion, input.OutputPriceMicroYuanPerMillion,
+		input.CacheReadPriceMicroYuanPerMillion, input.CacheWritePriceMicroYuanPerMillion,
+		input.InputCreditCoeffMicro, input.CachedInputCreditCoeffMicro, input.OutputCreditCoeffMicro,
 		input.Reason, effective, input.CreatedBy).Scan(&item.ID, &item.Status, &item.CreatedAt)
 	if err != nil {
 		return Price{}, mapError(err)
 	}
-	item.InputMicroPerMillion = input.InputMicroPerMillion
-	item.OutputMicroPerMillion = input.OutputMicroPerMillion
-	item.CacheReadMicroPerMillion = input.CacheReadMicroPerMillion
-	item.CacheWriteMicroPerMillion = input.CacheWriteMicroPerMillion
-	item.ToolMicroPerMillion = input.ToolMicroPerMillion
+	item.InputPriceMicroYuanPerMillion = input.InputPriceMicroYuanPerMillion
+	item.OutputPriceMicroYuanPerMillion = input.OutputPriceMicroYuanPerMillion
+	item.CacheReadPriceMicroYuanPerMillion = input.CacheReadPriceMicroYuanPerMillion
+	item.CacheWritePriceMicroYuanPerMillion = input.CacheWritePriceMicroYuanPerMillion
+	item.InputCreditCoeff = coeffFromMicro(input.InputCreditCoeffMicro)
+	item.CachedInputCreditCoeff = coeffFromMicro(input.CachedInputCreditCoeffMicro)
+	item.OutputCreditCoeff = coeffFromMicro(input.OutputCreditCoeffMicro)
 	item.Reason = input.Reason
 	item.EffectiveAt = effective
 	return item, tx.Commit()

@@ -45,14 +45,16 @@ func (s *Store) Report(ctx context.Context, userID int64, scope, rangeName strin
 		scopeArgs...).Scan(&report.Summary.UsedCredits, &report.Summary.Requests, &report.Summary.ActiveUsers); err != nil {
 		return report, err
 	}
-	var cash, grant, frozen int64
+	var totalCNY, frozenCNY int64
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT cash_credits,grant_credits,frozen_credits FROM balances WHERE user_id=$1`, userID).
-		Scan(&cash, &grant, &frozen); err != nil {
+		SELECT COALESCE(SUM(total_micro_credits),0),COALESCE(SUM(frozen_micro_credits),0)
+		FROM quota_accounts
+		WHERE owner_type='user' AND owner_id=$1 AND unit='cny' AND status='active'`, userID).
+		Scan(&totalCNY, &frozenCNY); err != nil {
 		return report, err
 	}
-	report.Summary.TotalCredits = cash + grant
-	report.Summary.AvailableCredits = report.Summary.TotalCredits - frozen
+	report.Summary.TotalCredits = totalCNY
+	report.Summary.AvailableCredits = totalCNY - frozenCNY
 	if report.Summary.TotalCredits > 0 {
 		report.Summary.UsageRatio = math.Round(float64(report.Summary.UsedCredits)/float64(report.Summary.TotalCredits)*10000) / 10000
 	}

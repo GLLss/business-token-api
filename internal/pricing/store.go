@@ -19,13 +19,14 @@ var ErrPriceUnavailable = errors.New("model price unavailable")
 func (s *Store) Price(ctx context.Context, model string, priceVersionID int64) (Price, error) {
 	p := Price{Model: model, Version: "model-price-v1"}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id,input_micro_credits_per_million,output_micro_credits_per_million,
-		       cache_read_micro_credits_per_million,cache_write_micro_credits_per_million,
-		       tool_micro_credits_per_million
+		SELECT id,input_price_micro_yuan_per_million,output_price_micro_yuan_per_million,
+		       cache_read_price_micro_yuan_per_million,cache_write_price_micro_yuan_per_million,
+		       input_credit_coeff_micro,cached_input_credit_coeff_micro,output_credit_coeff_micro
 		FROM model_price_versions
 		WHERE model=$1 AND status='active' AND ($2=0 OR id=$2)`, model, priceVersionID).
-		Scan(&p.ID, &p.InputMicroPerMillion, &p.OutputMicroPerMillion, &p.CacheReadMicroPerMillion,
-			&p.CacheWriteMicroPerMillion, &p.ToolMicroPerMillion)
+		Scan(&p.ID, &p.InputPriceMicroYuanPerMillion, &p.OutputPriceMicroYuanPerMillion,
+			&p.CacheReadPriceMicroYuanPerMillion, &p.CacheWritePriceMicroYuanPerMillion,
+			&p.InputCoeffMicro, &p.CachedInputCoeffMicro, &p.OutputCoeffMicro)
 	if err != nil {
 		return Price{}, fmt.Errorf("%w: %v", ErrPriceUnavailable, err)
 	}
@@ -67,11 +68,16 @@ type TestStore struct{}
 func NewTestStore() TestStore { return TestStore{} }
 
 func (s TestStore) Price(_ context.Context, _ string, _ int64) (Price, error) {
-	return Price{Version: "test-v1", InputMicroPerMillion: 1_000_000, OutputMicroPerMillion: 1_000_000}, nil
+	return Price{Version: "test-v1", InputPriceMicroYuanPerMillion: 1_000_000, OutputPriceMicroYuanPerMillion: 1_000_000,
+		InputCoeffMicro: 1_000_000, OutputCoeffMicro: 1_000_000}, nil
 }
 
 func (s TestStore) Ratios(context.Context, int64, string, string, string, string) ([]Ratio, error) {
 	return nil, nil
+}
+
+func (s TestStore) ToolCoeffs(_ context.Context, _ []string) (map[string]ToolCoeff, error) {
+	return map[string]ToolCoeff{}, nil
 }
 
 type SceneResolution struct {
@@ -273,4 +279,27 @@ func parseClock(value string) (int, error) {
 
 func (s TestStore) ResolveScene(context.Context, int64, time.Time) (SceneResolution, error) {
 	return SceneResolution{Scene: fallbackScene}, nil
+}
+
+// ToolCoeffs loads active MCP tool billing configs by name.
+func (s *Store) ToolCoeffs(ctx context.Context, names []string) (map[string]ToolCoeff, error) {
+	if len(names) == 0 {
+		return map[string]ToolCoeff{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT name,price_cny_micro_per_call,output_credit_coeff_micro
+		FROM mcp_tools WHERE status='active' AND name = ANY($1)`, names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	coeffs := map[string]ToolCoeff{}
+	for rows.Next() {
+		item := ToolCoeff{}
+		if err := rows.Scan(&item.Name, &item.PriceMicroYuanPerCall, &item.OutputCreditCoeffMicro); err != nil {
+			return nil, err
+		}
+		coeffs[item.Name] = item
+	}
+	return coeffs, rows.Err()
 }

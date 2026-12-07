@@ -14,11 +14,13 @@ type CatalogPrice = {
   model_id: string;
   version_no: number;
   status: string;
-  input_micro_credits_per_million: number;
-  output_micro_credits_per_million: number;
-  cache_read_micro_credits_per_million: number;
-  cache_write_micro_credits_per_million: number;
-  tool_micro_credits_per_million: number;
+  input_price_micro_yuan_per_million: number;
+  output_price_micro_yuan_per_million: number;
+  cache_read_price_micro_yuan_per_million: number;
+  cache_write_price_micro_yuan_per_million: number;
+  input_credit_coeff: number;
+  cached_input_credit_coeff: number;
+  output_credit_coeff: number;
   reason: string;
   effective_at: string;
   created_at: string;
@@ -101,7 +103,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
   const [showModelForm, setShowModelForm] = useState(false);
   const [modelForm, setModelForm] = useState({ model_id: '', display_name: '', protocols: ['openai_compatible'] as Protocol[] });
   const [editingModel, setEditingModel] = useState<CatalogModel | null>(null);
-  const [priceForm, setPriceForm] = useState({ input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  const [priceForm, setPriceForm] = useState({ input: 0, output: 0, cache_read: 0, cache_write: 0, input_coeff: 0, cached_coeff: 0, output_coeff: 0 });
   const [channelModelsView, setChannelModelsView] = useState<CatalogChannel | null>(null);
   const [pendingBinding, setPendingBinding] = useState<DisplayBinding | null>(null);
 
@@ -276,17 +278,19 @@ export default function OpsModelsPage({ token }: { token: string }) {
       const version = await request<{ item: CatalogPrice }>(`/api/admin/models/${editingModel.id}/price-versions`, {
         method: 'POST',
         body: JSON.stringify({
-          input_micro_credits_per_million: priceForm.input,
-          output_micro_credits_per_million: priceForm.output,
-          cache_read_micro_credits_per_million: priceForm.cache_read,
-          cache_write_micro_credits_per_million: priceForm.cache_write,
-          tool_micro_credits_per_million: 0,
+          input_cny_per_million: priceForm.input,
+          output_cny_per_million: priceForm.output,
+          cache_read_cny_per_million: priceForm.cache_read,
+          cache_write_cny_per_million: priceForm.cache_write,
+          input_credit_coeff: priceForm.input_coeff,
+          cached_input_credit_coeff: priceForm.cached_coeff,
+          output_credit_coeff: priceForm.output_coeff,
           reason: '后台手工定价'
         })
       }, token);
       await request(`/api/admin/models/${editingModel.id}/price-versions/${version.item.id}/publish`, { method: 'POST' }, token);
       notify({ tone: 'success', title: '定价版本已发布', message: `${editingModel.model_id} 现在使用 v${version.item.version_no}` });
-      setPriceForm({ input: 0, output: 0, cache_read: 0, cache_write: 0 });
+      setPriceForm({ input: 0, output: 0, cache_read: 0, cache_write: 0, input_coeff: 0, cached_coeff: 0, output_coeff: 0 });
       await Promise.all([models.reload(), prices.reload()]);
     } catch (cause) {
       notify({ tone: 'danger', title: '定价发布失败', message: cause instanceof Error ? cause.message : '价格不能为负数' });
@@ -534,7 +538,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
       )}
 
       {activeTab === 'pricing' && (
-        <Panel title="模型定价" description="定价按模型 ID 聚合；缓存命中价格对应 cache_read_input_tokens / cached_tokens。"
+        <Panel title="模型定价" description="API 模式按 元/百万tokens 计费；Coding Plan / Token Plan 按抵扣系数消耗 Credits（每万 tokens）。"
           actions={<div className="ops-inline-filters">
             <SearchInput value={pricingSearch} onChange={setPricingSearch} placeholder="搜索模型 ID / 展示名" />
             <Select value={pricingStatus} onChange={setPricingStatus} label="模型状态">
@@ -547,16 +551,17 @@ export default function OpsModelsPage({ token }: { token: string }) {
             <TableShell footer={<span>显示 {visibleModels.length} 个聚合模型</span>}>
               <div className="ops-table-scroll"><table className="ops-table">
                 <thead><tr>
-                  <th>模型</th><th>协议</th><th className="numeric">渠道数</th><th>输入 / 输出</th><th>缓存命中</th><th>缓存写入</th><th>价格版本</th><th className="action-col">操作</th>
+                  <th>模型</th><th>协议</th><th className="numeric">渠道数</th><th>输入价格 元/百万tokens</th><th>输出价格 元/百万tokens</th><th>缓存读取 元/百万tokens</th><th>抵扣系数 输入/缓存/输出</th><th>价格版本</th><th className="action-col">操作</th>
                 </tr></thead>
                 <tbody>{visibleModels.map(item => (
                   <tr key={item.id}>
                     <td><div className="ops-model-cell"><span className="ops-model-glyph"><Icon name="models" size={15} /></span><div><strong>{item.model_id}</strong><span>{item.display_name}</span></div></div></td>
                     <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
                     <td className="numeric tabular">{item.binding_count}</td>
-                    <td className="tabular">{item.active_price ? `${priceText(item.active_price.input_micro_credits_per_million)} / ${priceText(item.active_price.output_micro_credits_per_million)}` : '未配置'}</td>
-                    <td className="tabular">{item.active_price ? priceText(item.active_price.cache_read_micro_credits_per_million) : '—'}</td>
-                    <td className="tabular">{item.active_price ? priceText(item.active_price.cache_write_micro_credits_per_million) : '—'}</td>
+                    <td className="tabular">{item.active_price ? `¥${priceText(item.active_price.input_price_micro_yuan_per_million)}` : '未配置'}</td>
+                    <td className="tabular">{item.active_price ? `¥${priceText(item.active_price.output_price_micro_yuan_per_million)}` : '—'}</td>
+                    <td className="tabular">{item.active_price ? `¥${priceText(item.active_price.cache_read_price_micro_yuan_per_million)}` : '—'}</td>
+                    <td className="tabular">{item.active_price ? `${item.active_price.input_credit_coeff} / ${item.active_price.cached_input_credit_coeff} / ${item.active_price.output_credit_coeff}` : '—'}</td>
                     <td className="tabular">{item.active_price ? `v${item.active_price.version_no}` : '—'}</td>
                     <td className="action-col">
                       <Button compact onClick={() => setEditingModel(item)}>编辑</Button>
@@ -653,10 +658,13 @@ export default function OpsModelsPage({ token }: { token: string }) {
 
             <h4>新建价格版本</h4>
             <div className="ops-form-grid">
-              {field('输入 / 百万', priceForm.input, value => setPriceForm(value2 => ({ ...value2, input: Number(value) })), 'number')}
-              {field('输出 / 百万', priceForm.output, value => setPriceForm(value2 => ({ ...value2, output: Number(value) })), 'number')}
-              {field('缓存命中 / 百万', priceForm.cache_read, value => setPriceForm(value2 => ({ ...value2, cache_read: Number(value) })), 'number')}
-              {field('缓存写入 / 百万', priceForm.cache_write, value => setPriceForm(value2 => ({ ...value2, cache_write: Number(value) })), 'number')}
+              {field('输入价格 元/百万tokens', priceForm.input, value => setPriceForm(value2 => ({ ...value2, input: Number(value) })), 'number')}
+              {field('输出价格 元/百万tokens', priceForm.output, value => setPriceForm(value2 => ({ ...value2, output: Number(value) })), 'number')}
+              {field('缓存读取 元/百万tokens', priceForm.cache_read, value => setPriceForm(value2 => ({ ...value2, cache_read: Number(value) })), 'number')}
+              {field('缓存写入 元/百万tokens', priceForm.cache_write, value => setPriceForm(value2 => ({ ...value2, cache_write: Number(value) })), 'number')}
+              {field('Input 抵扣系数 /万tokens', priceForm.input_coeff, value => setPriceForm(value2 => ({ ...value2, input_coeff: Number(value) })), 'number')}
+              {field('Cached Input 抵扣系数 /万tokens', priceForm.cached_coeff, value => setPriceForm(value2 => ({ ...value2, cached_coeff: Number(value) })), 'number')}
+              {field('Output 抵扣系数 /万tokens', priceForm.output_coeff, value => setPriceForm(value2 => ({ ...value2, output_coeff: Number(value) })), 'number')}
             </div>
             <div className="ops-form-actions"><Button compact tone="primary" disabled={saving} onClick={createPrice}>创建并发布</Button></div>
 
@@ -668,8 +676,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
                   <tbody>{(prices.data?.items ?? []).map(item => (
                     <tr key={item.id}>
                       <td className="tabular">v{item.version_no}</td>
-                      <td className="tabular">{priceText(item.input_micro_credits_per_million)} / {priceText(item.output_micro_credits_per_million)}</td>
-                      <td className="tabular">{priceText(item.cache_read_micro_credits_per_million)} / {priceText(item.cache_write_micro_credits_per_million)}</td>
+                      <td className="tabular">¥{priceText(item.input_price_micro_yuan_per_million)} / ¥{priceText(item.output_price_micro_yuan_per_million)}</td>
+                      <td className="tabular">{item.input_credit_coeff} / {item.cached_input_credit_coeff} / {item.output_credit_coeff}</td>
                       <td><StatusTag status={item.status} label={statusLabel(item.status, '生效', item.status === 'draft' ? '草稿' : '已归档')} /></td>
                     </tr>
                   ))}</tbody>

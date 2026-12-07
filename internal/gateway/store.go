@@ -232,6 +232,7 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 		"input_tokens": request.InputTokens, "output_tokens": request.OutputTokens,
 		"cached_tokens": request.CachedTokens, "cache_write_tokens": request.CacheWriteTokens, "tool_tokens": request.ToolTokens, "total_tokens": request.TotalTokens,
 		"base_micro_credits": request.BaseMicroCredits, "final_micro_credits": request.FinalMicroCredits,
+		"billing_unit": request.BillingUnit, "cost_cny_micro": request.CostCNYMicro, "cost_credits_micro": request.CostCreditsMicro,
 		"price_version": request.PriceVersion, "ratio_version": request.RatioVersion, "trace_id": request.TraceID,
 		"protocol": request.Protocol, "binding_id": request.BindingID, "channel_id": request.ChannelID,
 		"price_version_id": request.PriceVersionID, "ratio_micro": request.RatioMicro,
@@ -266,14 +267,15 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_requests(request_id,idempotency_key,trace_id,org_id,seat_id,user_id,api_key_id,project_id,
 			model_id,model,upstream_model,route_snapshot,protocol,channel_id,binding_id,status,upstream_status,error_code,error,input_tokens,output_tokens,
-			cache_write_tokens,cached_tokens,tool_tokens,total_tokens,base_micro_credits,final_micro_credits,price_version,ratio_version,
+			cache_write_tokens,cached_tokens,tool_tokens,total_tokens,base_micro_credits,final_micro_credits,billing_unit,cost_cny_micro,cost_credits_micro,price_version,ratio_version,
 			price_version_id,ratio_micro,price_snapshot,ratio_snapshot,billing_status,latency_ms,stream,first_token_latency_ms,upstream_disconnected)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)`,
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)`,
 		request.RequestID, request.IDempotencyKey, request.TraceID, request.OrgID, nullInt64(request.SeatID), request.UserID,
 		request.APIKeyID, request.ProjectID, modelID, request.Model, request.UpstreamModel, routeRaw,
 		defaultProtocol(request.Protocol), nullInt64ID(request.ChannelID), nullInt64ID(request.BindingID), request.Status,
 		request.UpstreamStatus, request.ErrorCode, request.Error, request.InputTokens, request.OutputTokens,
 		request.CacheWriteTokens, request.CachedTokens, request.ToolTokens, request.TotalTokens, request.BaseMicroCredits, request.FinalMicroCredits,
+		request.BillingUnit, request.CostCNYMicro, request.CostCreditsMicro,
 		request.PriceVersion, request.RatioVersion, nullInt64ID(request.PriceVersionID), nullRatio(request.RatioMicro), priceRaw, ratioRaw, request.BillingStatus, request.LatencyMS,
 		request.Stream, request.FirstTokenLatencyMS, request.UpstreamDisconnected); err != nil {
 		return OutboxEvent{}, err
@@ -282,14 +284,15 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO request_logs(user_id,api_key_id,org_id,seat_id,project_id,request_id,trace_id,model,upstream_model,status,
 			upstream_status,prompt_tokens,completion_tokens,total_tokens,cached_tokens,tool_tokens,base_micro_credits,
-			final_micro_credits,price_version,ratio_version,route_snapshot,price_snapshot,ratio_snapshot,billing_status,
+			final_micro_credits,billing_unit,cost_cny_micro,cost_credits_micro,price_version,ratio_version,route_snapshot,price_snapshot,ratio_snapshot,billing_status,
 			latency_ms,error,stream,first_token_latency_ms,upstream_disconnected)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
 		ON CONFLICT DO NOTHING`,
 		request.UserID, request.APIKeyID, request.OrgID, nullInt64(request.SeatID), request.ProjectID, request.RequestID,
 		request.TraceID, request.Model, request.UpstreamModel, request.Status, request.UpstreamStatus,
 		request.InputTokens, request.OutputTokens, request.TotalTokens, request.CachedTokens, request.ToolTokens,
-		request.BaseMicroCredits, request.FinalMicroCredits, request.PriceVersion, request.RatioVersion, routeRaw, priceRaw, ratioRaw,
+		request.BaseMicroCredits, request.FinalMicroCredits, request.BillingUnit, request.CostCNYMicro, request.CostCreditsMicro,
+		request.PriceVersion, request.RatioVersion, routeRaw, priceRaw, ratioRaw,
 		request.BillingStatus, request.LatencyMS, sql.NullString{String: request.Error, Valid: request.Error != ""}, request.Stream,
 		request.FirstTokenLatencyMS, request.UpstreamDisconnected)
 	if err != nil {
@@ -463,8 +466,11 @@ func (s *DBStore) Commit(ctx context.Context, reservation quota.Reservation, act
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO billing_transactions(idempotency_key,request_id,org_id,seat_id,api_key_id,user_id,billing_type,
-			estimated_micro_credits,actual_micro_credits,released_micro_credits,quota_allocations,status,event_id)
-		VALUES($1,$2,$3,$4,$5,$6,'consume',$7,$8,$9,$10,'committed',$11)
+			estimated_micro_credits,actual_micro_credits,released_micro_credits,quota_allocations,status,event_id,
+			billing_unit,cost_cny_micro,cost_credits_micro)
+		SELECT $1,$2,$3,$4,$5,$6,'consume',$7,$8,$9,$10,'committed',$11,
+		       COALESCE(u.billing_unit,'credit'),COALESCE(u.cost_cny_micro,0),COALESCE(u.cost_credits_micro,0)
+		FROM (SELECT billing_unit,cost_cny_micro,cost_credits_micro FROM usage_requests WHERE request_id=$2) u
 		ON CONFLICT(request_id,billing_type) DO NOTHING`,
 		idempotency, reservation.RequestID, nullInt64(reservation.OrgID), nullInt64(reservation.SeatID), reservation.APIKeyID, userID,
 		reservation.EstimatedMicroCredits, actual, released, raw, "billing-"+reservation.RequestID); err != nil {
@@ -563,8 +569,8 @@ func (s *DBStore) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteA
 	return identity.NewStore(s.db).AuthenticateGatewayKey(ctx, plaintext, remoteAddr)
 }
 
-func (s *DBStore) LoadAccounts(ctx context.Context, owner quota.Owner, seatID *int64) ([]quota.Account, error) {
-	accounts, err := quota.NewDBLedger(s.db).LoadAccounts(ctx, owner, seatID)
+func (s *DBStore) LoadAccounts(ctx context.Context, owner quota.Owner, seatID *int64, unit string) ([]quota.Account, error) {
+	accounts, err := quota.NewDBLedger(s.db).LoadAccounts(ctx, owner, seatID, unit)
 	if err != nil {
 		return nil, err
 	}

@@ -42,9 +42,11 @@ make build
 
 系统提供三种计费模式：
 
-1. **API 模式**：充值（1 元 = 100,000 credits）后按量消费，模型定价按 元/百万Token，输入/输出分别计价；
-2. **Coding Plan**：订阅制 credits，多级别（基础/标准/高级/旗舰），席位享受 5 小时/周/月三窗口公平使用，参考智谱 Coding Plan；
-3. **Token Plan**：席位制 credits，多级别席位按自然月发放额度，参考阿里云百炼 Token Plan 席位设计。
+1. **API 模式**：充值（元）后按量消费，模型定价按 元/百万tokens（输入/输出/缓存读取分别计价）；
+2. **Coding Plan**：订阅制 Credits，多级别（基础/标准/高级/旗舰），席位享受 5 小时/周/月三窗口公平使用，参考智谱 Coding Plan；
+3. **Token Plan**：席位制 Credits，多级别席位按自然月发放额度，参考阿里云百炼 Token Plan 席位设计。
+
+Credits 与模型定价解耦：模型除元定价外配置抵扣系数，模型消耗 Credits =（输入×Input 系数 + 缓存命中×Cached 系数 + 输出×Output 系数）/ 10000；MCP 工具按 调用次数 × 系数 计费。每请求双成本落库（元 + Credits），按 Key 所属套餐模式选择扣费账本。
 
 设计详见 [roadmap/billing-modes-three-modes.md](roadmap/billing-modes-three-modes.md)。计费内核统一为 micro_credit 账本：席位 5 小时(10) → 席位周(20) → 席位月(30) → 组织周期包(40) → 加油包(45) → 余额(50)。API Key 支持标准/Coding Plan/Token Plan 分组、模型权限、按 Key 限流、有效期、轮换、禁用、删除和操作审计。
 

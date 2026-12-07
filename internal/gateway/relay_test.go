@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"business-token-api/internal/identity"
 	"business-token-api/internal/pricing"
@@ -15,7 +16,8 @@ import (
 )
 
 type memoryGatewayStore struct {
-	commits []quota.Reservation
+	commits  []quota.Reservation
+	recorded []identity.UsageRequest
 }
 
 func (s *memoryGatewayStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
@@ -28,12 +30,12 @@ func (s *memoryGatewayStore) AuthenticateGatewayKey(context.Context, string, str
 func (s *memoryGatewayStore) GetModel(context.Context, string) (Model, error) {
 	return Model{ID: 1, Name: "model", UpstreamModel: "model"}, nil
 }
-func (s *memoryGatewayStore) LoadAccounts(context.Context, quota.Owner, *int64) ([]quota.Account, error) {
+func (s *memoryGatewayStore) LoadAccounts(context.Context, quota.Owner, *int64, string) ([]quota.Account, error) {
 	orgID := int64(1)
 	return []quota.Account{{ID: 1, OrgID: &orgID, OwnerType: "org", OwnerID: 1, RemainingMicroCredits: 1000000, Priority: 10}}, nil
 }
 func (s *memoryGatewayStore) Reserve(ctx context.Context, requestID, idempotencyKey string, owner quota.Owner, seatID *int64, apiKeyID, estimated int64, accounts []quota.Account) (*quota.Reservation, error) {
-	if estimated <= 0 || estimated > 1000000 {
+	if estimated <= 0 || estimated > 100_000_000 {
 		return nil, quota.ErrInsufficientCredits
 	}
 	return &quota.Reservation{RequestID: requestID, OwnerType: owner.Type, OwnerID: owner.ID, OrgID: nil, SeatID: seatID, APIKeyID: apiKeyID, EstimatedMicroCredits: estimated,
@@ -51,7 +53,8 @@ func (s *memoryGatewayStore) Release(context.Context, quota.Reservation) error {
 func (s *memoryGatewayStore) Route(_ context.Context, _ identity.GatewayContext, model Model, _ string, _ string) (RouteDecision, error) {
 	return RouteDecision{UpstreamModel: model.UpstreamModel, Snapshot: map[string]any{"test": true}}, nil
 }
-func (s *memoryGatewayStore) RecordUsage(context.Context, identity.UsageRequest) (OutboxEvent, error) {
+func (s *memoryGatewayStore) RecordUsage(_ context.Context, request identity.UsageRequest) (OutboxEvent, error) {
+	s.recorded = append(s.recorded, request)
 	return OutboxEvent{EventID: "usage-" + strings.ToLower("X")}, nil
 }
 func (s *memoryGatewayStore) UsageByIdempotencyKey(context.Context, string) (*identity.UsageRequest, error) {
@@ -169,5 +172,134 @@ func TestPlanSelectorPrefersSignedPlanCode(t *testing.T) {
 	}
 	if got := billingMode(identity.GatewayContext{Contract: &identity.Contract{BillingMode: "balance"}}); got != "balance" {
 		t.Fatalf("expected billing mode fallback, got %q", got)
+	}
+}
+
+// dualTrackPriceStore models a GLM-5.4 style price version: CNY prices and
+// credit coefficients on one row, plus MCP tool coefficients.
+type dualTrackPriceStore struct {
+	pricing.TestStore
+}
+
+func (s dualTrackPriceStore) ToolCoeffs(_ context.Context, _ []string) (map[string]pricing.ToolCoeff, error) {
+	return map[string]pricing.ToolCoeff{
+		"web_search": {Name: "web_search", PriceMicroYuanPerCall: 30_000, OutputCreditCoeffMicro: 1_200_000},
+	}, nil
+}
+
+// waitForUsage polls the async usage writer used by the service worker.
+func waitForUsage(t *testing.T, store *memoryGatewayStore) identity.UsageRequest {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(store.recorded) == 1 {
+			return store.recorded[0]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("usage record not persisted, got %d", len(store.recorded))
+	return identity.UsageRequest{}
+}
+
+func TestDualTrackBillingRecordsBothCosts(t *testing.T) {
+	store := &memoryGatewayStore{}
+	service := NewService(store, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":10000,"completion_tokens":10000,"total_tokens":20000,"mcp_tools":[{"name":"web_search","calls":2}]}}`},
+		nil, dualTrackPriceStore{}, nullLogger{})
+	service.Start()
+	defer service.Stop()
+
+	result := service.RelayChat(context.Background(), "key", "127.0.0.1:5000",
+		ChatRequest{Model: "model", Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}}, MaxTokens: 10},
+		"dual-track-request", "trace", "")
+	if result.HTTPStatus != http.StatusOK || result.Error != nil {
+		t.Fatalf("request failed: %+v", result)
+	}
+	record := waitForUsage(t, store)
+	// Default contract in memoryGatewayStore is balance mode -> credits track active.
+	if record.BillingUnit != quota.UnitCredit {
+		t.Fatalf("billing unit = %s, want credit", record.BillingUnit)
+	}
+	// 10k input x 1 + 10k output x 1 (coeff 1) + 2 web_search x 1.2 = 4.4 credits.
+	if record.CostCreditsMicro != 4_400_000 {
+		t.Fatalf("credits = %d, want 4400000", record.CostCreditsMicro)
+	}
+	// CNY side recorded for reconciliation: 0.01 + 0.01 + 2x0.03 = 0.08 CNY.
+	if record.CostCNYMicro != 80_000 {
+		t.Fatalf("cny = %d micro yuan, want 80000", record.CostCNYMicro)
+	}
+	if len(store.commits) != 1 || store.commits[0].Unit != quota.UnitCredit {
+		t.Fatalf("commit unit must be credit: %+v", store.commits)
+	}
+}
+
+type planContractStore struct {
+	*memoryGatewayStore
+}
+
+func (s *planContractStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
+	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
+	ctx.Contract.BillingMode = "coding_plan"
+	return ctx, err
+}
+
+type apiContractStore struct {
+	*memoryGatewayStore
+}
+
+func (s *apiContractStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
+	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
+	ctx.Contract.BillingMode = "api"
+	return ctx, err
+}
+
+func TestAPIContractRequestBillsCNY(t *testing.T) {
+	store := &apiContractStore{memoryGatewayStore: &memoryGatewayStore{}}
+	service := NewService(store, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":1000000,"completion_tokens":0,"total_tokens":1000000}}`},
+		nil, dualTrackPriceStore{}, nullLogger{})
+	service.Start()
+	defer service.Stop()
+
+	result := service.RelayChat(context.Background(), "key", "127.0.0.1:5000",
+		ChatRequest{Model: "model", Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}}, MaxTokens: 10},
+		"api-request", "trace", "")
+	if result.HTTPStatus != http.StatusOK || result.Error != nil {
+		t.Fatalf("request failed: status=%d err=%v body=%s", result.HTTPStatus, result.Error, result.Body)
+	}
+	record := waitForUsage(t, store.memoryGatewayStore)
+	if record.BillingUnit != quota.UnitCNY {
+		t.Fatalf("billing unit = %s, want cny", record.BillingUnit)
+	}
+	// 1M input tokens at 1.00 CNY per million = 1.00 CNY.
+	if record.CostCNYMicro != 1_000_000 {
+		t.Fatalf("cny = %d micro yuan, want 1000000", record.CostCNYMicro)
+	}
+	if len(store.commits) != 1 || store.commits[0].Unit != quota.UnitCNY {
+		t.Fatalf("commit unit must be cny: %+v", store.commits)
+	}
+}
+
+func TestCodingPlanRequestBillsCredits(t *testing.T) {
+	store := &planContractStore{memoryGatewayStore: &memoryGatewayStore{}}
+	service := NewService(store, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":10000,"completion_tokens":10000,"total_tokens":20000,"mcp_tools":{"web_search":1}}}`},
+		nil, dualTrackPriceStore{}, nullLogger{})
+	service.Start()
+	defer service.Stop()
+
+	result := service.RelayChat(context.Background(), "key", "127.0.0.1:5000",
+		ChatRequest{Model: "model", Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}}, MaxTokens: 10},
+		"plan-request", "trace", "")
+	if result.HTTPStatus != http.StatusOK || result.Error != nil {
+		t.Fatalf("request failed: status=%d err=%v body=%s", result.HTTPStatus, result.Error, result.Body)
+	}
+	record := waitForUsage(t, store.memoryGatewayStore)
+	if record.BillingUnit != quota.UnitCredit {
+		t.Fatalf("billing unit = %s, want credit", record.BillingUnit)
+	}
+	// 10k input x coeff 1 + 10k output x coeff 1 = 2 credits; +1 web_search call x 1.2 = 1.2 credit.
+	if record.CostCreditsMicro != 3_200_000 {
+		t.Fatalf("credits = %d, want 3200000", record.CostCreditsMicro)
+	}
+	if len(store.commits) != 1 || store.commits[0].Unit != quota.UnitCredit {
+		t.Fatalf("commit unit must be credit: %+v", store.commits)
 	}
 }

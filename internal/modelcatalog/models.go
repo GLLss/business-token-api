@@ -16,19 +16,21 @@ type Model struct {
 }
 
 type Price struct {
-	ID                        int64      `json:"id"`
-	ModelID                   string     `json:"model_id"`
-	VersionNo                 int64      `json:"version_no"`
-	InputMicroPerMillion      int64      `json:"input_micro_credits_per_million"`
-	OutputMicroPerMillion     int64      `json:"output_micro_credits_per_million"`
-	CacheReadMicroPerMillion  int64      `json:"cache_read_micro_credits_per_million"`
-	CacheWriteMicroPerMillion int64      `json:"cache_write_micro_credits_per_million"`
-	ToolMicroPerMillion       int64      `json:"tool_micro_credits_per_million"`
-	Status                    string     `json:"status"`
-	Reason                    string     `json:"reason"`
-	EffectiveAt               time.Time  `json:"effective_at"`
-	CreatedAt                 time.Time  `json:"created_at"`
-	PublishedAt               *time.Time `json:"published_at,omitempty"`
+	ID                                 int64      `json:"id"`
+	ModelID                            string     `json:"model_id"`
+	VersionNo                          int64      `json:"version_no"`
+	InputPriceMicroYuanPerMillion      int64      `json:"input_price_micro_yuan_per_million"`
+	OutputPriceMicroYuanPerMillion     int64      `json:"output_price_micro_yuan_per_million"`
+	CacheReadPriceMicroYuanPerMillion  int64      `json:"cache_read_price_micro_yuan_per_million"`
+	CacheWritePriceMicroYuanPerMillion int64      `json:"cache_write_price_micro_yuan_per_million"`
+	InputCreditCoeff                   float64    `json:"input_credit_coeff"`
+	CachedInputCreditCoeff             float64    `json:"cached_input_credit_coeff"`
+	OutputCreditCoeff                  float64    `json:"output_credit_coeff"`
+	Status                             string     `json:"status"`
+	Reason                             string     `json:"reason"`
+	EffectiveAt                        time.Time  `json:"effective_at"`
+	CreatedAt                          time.Time  `json:"created_at"`
+	PublishedAt                        *time.Time `json:"published_at,omitempty"`
 }
 
 type Channel struct {
@@ -112,15 +114,17 @@ type UpdateBindingInput struct {
 }
 
 type CreatePriceInput struct {
-	ModelID                   string
-	InputMicroPerMillion      int64
-	OutputMicroPerMillion     int64
-	CacheReadMicroPerMillion  int64
-	CacheWriteMicroPerMillion int64
-	ToolMicroPerMillion       int64
-	Reason                    string
-	CreatedBy                 int64
-	EffectiveAt               *time.Time
+	ModelID                            string
+	InputPriceMicroYuanPerMillion      int64
+	OutputPriceMicroYuanPerMillion     int64
+	CacheReadPriceMicroYuanPerMillion  int64
+	CacheWritePriceMicroYuanPerMillion int64
+	InputCreditCoeffMicro              int64
+	CachedInputCreditCoeffMicro        int64
+	OutputCreditCoeffMicro             int64
+	Reason                             string
+	CreatedBy                          int64
+	EffectiveAt                        *time.Time
 }
 
 var validProtocols = map[string]bool{"openai_compatible": true, "anthropic": true}

@@ -21,9 +21,14 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
 func (s *Store) ModelPrices(ctx context.Context) ([]ModelPrice, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT model,input_credits_per_1k,output_credits_per_1k,
-		       input_micro_credits_per_million,output_micro_credits_per_million,status,updated_at
-		FROM model_prices ORDER BY model`)
+		SELECT m.name,
+		       p.input_price_micro_yuan_per_million,p.output_price_micro_yuan_per_million,
+		       p.cache_read_price_micro_yuan_per_million,
+		       p.input_credit_coeff_micro,p.cached_input_credit_coeff_micro,p.output_credit_coeff_micro,
+		       m.status,COALESCE(p.published_at,p.created_at)
+		FROM models m
+		JOIN model_price_versions p ON p.model=m.name AND p.status='active'
+		ORDER BY m.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -31,12 +36,20 @@ func (s *Store) ModelPrices(ctx context.Context) ([]ModelPrice, error) {
 	items := []ModelPrice{}
 	for rows.Next() {
 		item := ModelPrice{}
-		if err := rows.Scan(&item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K,
-			&item.InputMicroCreditsPerMillion, &item.OutputMicroCreditsPerMillion, &item.Status, &item.UpdatedAt); err != nil {
+		var inputCoeff, cachedCoeff, outputCoeff int64
+		if err := rows.Scan(&item.Model,
+			&item.InputPriceMicroYuanPerMillion, &item.OutputPriceMicroYuanPerMillion,
+			&item.CacheReadPriceMicroYuanPerMillion,
+			&inputCoeff, &cachedCoeff, &outputCoeff,
+			&item.Status, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
-		item.InputCNYPerMillion = pricing.CNYPerMillionTokens(item.InputMicroCreditsPerMillion)
-		item.OutputCNYPerMillion = pricing.CNYPerMillionTokens(item.OutputMicroCreditsPerMillion)
+		item.InputCoeff = pricing.CoeffFromMicro(inputCoeff)
+		item.CachedInputCoeff = pricing.CoeffFromMicro(cachedCoeff)
+		item.OutputCoeff = pricing.CoeffFromMicro(outputCoeff)
+		item.InputCNYPerMillion = pricing.CNYFromMicroYuan(item.InputPriceMicroYuanPerMillion)
+		item.OutputCNYPerMillion = pricing.CNYFromMicroYuan(item.OutputPriceMicroYuanPerMillion)
+		item.CacheReadCNYPerMillion = pricing.CNYFromMicroYuan(item.CacheReadPriceMicroYuanPerMillion)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -46,17 +59,18 @@ func (s *Store) FinanceCenter(ctx context.Context, userID int64, from, until tim
 	result := FinanceCenter{Bills: []Bill{}, Orders: []Order{}, Recharges: []Recharge{}}
 	balance := FinanceBalance{}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT cash_credits,grant_credits,frozen_credits FROM balances WHERE user_id=$1`, userID).
-		Scan(&balance.CashCredits, &balance.GrantCredits, &balance.FrozenCredits)
-	if err != nil {
+		SELECT COALESCE(SUM(total_micro_credits),0),COALESCE(SUM(remaining_micro_credits),0),COALESCE(SUM(frozen_micro_credits),0)
+		FROM quota_accounts
+		WHERE owner_type='user' AND owner_id=$1 AND unit='cny' AND status='active'`, userID).
+		Scan(&balance.TotalMicroYuan, &balance.AvailableMicroYuan, &balance.FrozenMicroYuan)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return result, err
 	}
-	balance.Total = balance.CashCredits + balance.GrantCredits
-	balance.Available = balance.Total - balance.FrozenCredits
 	result.Balance = balance
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT date_trunc('month',created_at),COALESCE(SUM(credits),0),COUNT(*)
-		FROM ledger_entries WHERE user_id=$1 AND entry_type='debit' AND created_at>=$2 AND created_at<$3
+		SELECT date_trunc('month',created_at),COALESCE(SUM(cost_cny_micro),0),COUNT(*)
+		FROM billing_transactions
+		WHERE user_id=$1 AND billing_type='consume' AND status='committed' AND created_at>=$2 AND created_at<$3
 		GROUP BY 1 ORDER BY 1 DESC`, userID, from, until)
 	if err != nil {
 		return result, err
@@ -65,7 +79,7 @@ func (s *Store) FinanceCenter(ctx context.Context, userID int64, from, until tim
 	for rows.Next() {
 		bill := Bill{}
 		var period time.Time
-		if err := rows.Scan(&period, &bill.Credits, &bill.Requests); err != nil {
+		if err := rows.Scan(&period, &bill.CostCNYMicro, &bill.Requests); err != nil {
 			return result, err
 		}
 		bill.PeriodStart = period.Format("2006-01-02T15:04:05Z07:00")
@@ -474,10 +488,12 @@ func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerD
 
 func (s *Store) ListPlanCatalog(ctx context.Context) ([]PlanCatalog, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id,p.code,p.name,p.status,p.price_credits,p.overflow_policy,
-			array_agg(DISTINCT pe.period_type) FILTER (WHERE pe.period_type IS NOT NULL)
-		FROM plans p LEFT JOIN plan_entitlements pe ON pe.plan_id=p.id
-		GROUP BY p.id ORDER BY p.id`)
+		SELECT p.id,p.code,p.name,p.status,pv.price_cny_micro,p.overflow_policy,
+			COALESCE(pv.period_type,'monthly')
+		FROM plans p
+		LEFT JOIN plan_versions pv ON pv.plan_id=p.id AND pv.status='active'
+		WHERE p.billing_mode IN ('api','coding_plan','token_plan')
+		GROUP BY p.id,pv.id ORDER BY p.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -485,92 +501,14 @@ func (s *Store) ListPlanCatalog(ctx context.Context) ([]PlanCatalog, error) {
 	items := []PlanCatalog{}
 	for rows.Next() {
 		item := PlanCatalog{}
-		var entitlements string
-		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Status, &item.PriceCredits, &item.OverflowPolicy, &entitlements); err != nil {
+		var periodType string
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Status, &item.PriceCredits, &item.OverflowPolicy, &periodType); err != nil {
 			return nil, err
 		}
-		item.Entitlements = []string{}
-		if trimmed := strings.Trim(entitlements, "{}"); trimmed != "" {
-			item.Entitlements = strings.Split(trimmed, ",")
-		}
+		item.Entitlements = []string{periodType}
 		items = append(items, item)
 	}
 	return items, rows.Err()
-}
-
-func (s *Store) CreatePriceVersion(ctx context.Context, userID int64, model string, inputCredits, outputCredits int64, reason string) (PriceVersion, error) {
-	item := PriceVersion{}
-	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO model_price_versions(model,version_no,input_micro_credits_per_million,output_micro_credits_per_million,reason,created_by)
-		VALUES($1,(SELECT COALESCE(MAX(version_no),0)+1 FROM model_price_versions WHERE model=$1),$2*1000000000,$3*1000000000,$4,$5)
-		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,created_at`,
-		model, inputCredits, outputCredits, reason, userID).
-		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.CreatedAt)
-	return item, err
-}
-
-func (s *Store) ListPriceVersions(ctx context.Context, model string) ([]PriceVersion, error) {
-	query := `SELECT id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,published_at,published_at,created_at FROM model_price_versions`
-	args := []any{}
-	if model != "" {
-		query += ` WHERE model=$1`
-		args = append(args, model)
-	}
-	query += ` ORDER BY created_at DESC,id DESC LIMIT 100`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []PriceVersion{}
-	for rows.Next() {
-		item := PriceVersion{}
-		if err := rows.Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
-}
-
-func (s *Store) ApprovePriceVersion(ctx context.Context, versionID, approverID int64) (PriceVersion, error) {
-	item := PriceVersion{}
-	err := s.db.QueryRowContext(ctx, `
-		UPDATE model_price_versions SET status='draft',approved_by=$2,approved_at=now()
-		WHERE id=$1 AND status='draft' AND created_by<>$2
-		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,approved_at,published_at,created_at`,
-		versionID, approverID).
-		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
-	return item, err
-}
-
-func (s *Store) PublishPriceVersion(ctx context.Context, versionID int64) (PriceVersion, error) {
-	item := PriceVersion{}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return item, err
-	}
-	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `
-		UPDATE model_price_versions SET status='active',published_at=now()
-		WHERE id=$1 AND status='draft'
-		RETURNING id,model,input_micro_credits_per_million/1000000000,output_micro_credits_per_million/1000000000,status,reason,approved_at,published_at,created_at`,
-		versionID).
-		Scan(&item.ID, &item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.Reason, &item.ApprovedAt, &item.PublishedAt, &item.CreatedAt)
-	if err != nil {
-		return item, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE model_price_versions SET status='retired' WHERE model=$1 AND status='active' AND id<>$4`,
-		item.Model, item.InputCreditsPer1K, item.OutputCreditsPer1K, item.ID); err != nil {
-		return item, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE model_prices SET input_credits_per_1k=$2,output_credits_per_1k=$3,status='active',updated_at=now()
-		WHERE model=$1`, item.Model, item.InputCreditsPer1K, item.OutputCreditsPer1K); err != nil {
-		return item, err
-	}
-	return item, tx.Commit()
 }
 
 func (s *Store) ListChannels(ctx context.Context) ([]ModelChannel, error) {
@@ -1463,7 +1401,7 @@ func (s *Store) ListPlanVersions(ctx context.Context, planID int64) ([]PlanVersi
 			value := validity.Int64
 			item.ValidityDays = &value
 		}
-		item.PriceCNY = pricing.CNYFromMicro(item.PriceCNYMicro)
+		item.PriceCNY = pricing.CNYFromMicroYuan(item.PriceCNYMicro)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -1717,7 +1655,7 @@ func (s *Store) ListPlanVersionsByID(ctx context.Context, id int64) ([]PlanVersi
 			value := validity.Int64
 			item.ValidityDays = &value
 		}
-		item.PriceCNY = pricing.CNYFromMicro(item.PriceCNYMicro)
+		item.PriceCNY = pricing.CNYFromMicroYuan(item.PriceCNYMicro)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
