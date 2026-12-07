@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { request } from '../lib/api';
@@ -26,14 +26,6 @@ const pageMeta: Record<string, { title: string; group: string; icon: 'overview' 
   '/ops/finance': { title: '财务与对账', group: '治理', icon: 'spark', hint: '价格审批、账务与差异' }
 };
 
-type Theme = 'dark' | 'light';
-
-function readTheme(): Theme {
-  const stored = localStorage.getItem('ops-theme');
-  if (stored === 'light' || stored === 'dark') return stored;
-  return 'dark';
-}
-
 export default function OpsWorkspace() {
   return <OpsToastProvider><OpsWorkspaceInner /></OpsToastProvider>;
 }
@@ -45,13 +37,8 @@ function OpsWorkspaceInner() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('ops-sidebar-collapsed') === 'true');
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>(readTheme);
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
-  const [commandIndex, setCommandIndex] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [platformStatus, setPlatformStatus] = useState<'checking' | 'pass' | 'warn'>('checking');
-  const commandInput = useRef<HTMLInputElement>(null);
   const menus = session?.menus ?? [];
   const current = pageMeta[location.pathname] ?? pageMeta['/ops/overview'];
   const grouped = useMemo(() => {
@@ -63,62 +50,19 @@ function OpsWorkspaceInner() {
     });
     return [...groups.entries()];
   }, [menus]);
-  const commandItems = useMemo(() => {
-    const query = commandQuery.trim().toLowerCase();
-    const pages = menus.map(menu => ({
-      id: menu.path,
-      label: menu.title,
-      hint: pageMeta[menu.path]?.hint ?? '打开工作区',
-      icon: pageMeta[menu.path]?.icon ?? 'overview' as const,
-      run: () => navigate(menu.path)
-    }));
-    const actions = [
-      {
-        id: 'theme',
-        label: theme === 'dark' ? '切换到浅色模式' : '切换到深色模式',
-        hint: '外观',
-        icon: theme === 'dark' ? 'sun' as const : 'moon' as const,
-        run: () => setTheme(value => value === 'dark' ? 'light' : 'dark')
-      },
-      {
-        id: 'sidebar',
-        label: collapsed ? '展开侧边导航' : '折叠侧边导航',
-        hint: '布局',
-        icon: 'panel' as const,
-        run: () => setCollapsed(value => !value)
-      }
-    ];
-    return [...pages, ...actions].filter(item => !query || `${item.label} ${item.hint}`.toLowerCase().includes(query));
-  }, [commandQuery, menus, navigate, theme, collapsed]);
-
-  useEffect(() => {
-    localStorage.setItem('ops-theme', theme);
-  }, [theme]);
   useEffect(() => {
     localStorage.setItem('ops-sidebar-collapsed', String(collapsed));
   }, [collapsed]);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setCommandOpen(value => !value);
-      }
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setCommandOpen(false);
         setUserMenuOpen(false);
         setMobileOpen(false);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-  useEffect(() => {
-    if (commandOpen) {
-      setCommandQuery('');
-      setCommandIndex(0);
-      window.setTimeout(() => commandInput.current?.focus(), 0);
-    }
-  }, [commandOpen]);
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
@@ -139,38 +83,18 @@ function OpsWorkspaceInner() {
   const token = session.token ?? '';
   const firstAllowed = menus[0]?.path ?? '/ops/overview';
 
-  const onCommandKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setCommandIndex(index => Math.min(commandItems.length - 1, index + 1));
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setCommandIndex(index => Math.max(0, index - 1));
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      commandItems[commandIndex]?.run();
-      setCommandOpen(false);
-    }
-  };
-
   return (
-    <div className={`ops-root${collapsed ? ' sidebar-collapsed' : ''}`} data-theme={theme}>
+    <div className={`ops-root${collapsed ? ' sidebar-collapsed' : ''}`}>
       <header className="ops-topbar">
         <div className="ops-topbar-left">
+          <div className="ops-brand">
+            <span className="ops-brand-symbol"><span /><span /></span>
+            <div><strong>ARC</strong><span>AI Operations</span></div>
+          </div>
           <IconButton label={mobileOpen ? '关闭导航' : '打开导航'} className="ops-mobile-menu" onClick={() => setMobileOpen(value => !value)}><Icon name="panel" size={17} /></IconButton>
-          <IconButton label={collapsed ? '展开导航' : '折叠导航'} className="ops-desktop-menu" onClick={() => setCollapsed(value => !value)}><Icon name="panel" size={17} /></IconButton>
-          <div className="ops-breadcrumb"><span>AI Operations</span><i>/</i><strong>{current.title}</strong></div>
         </div>
-        <button type="button" className="ops-command-trigger" onClick={() => setCommandOpen(true)}>
-          <Icon name="search" size={14} />
-          <span>搜索客户、请求或跳转页面</span>
-          <kbd><Icon name="command" size={11} />K</kbd>
-        </button>
         <div className="ops-topbar-right">
           <span className="ops-env"><i />PROD</span>
-          <IconButton label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'} onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></IconButton>
           <div className="ops-menu-wrap">
             <IconButton label="通知" onClick={() => notify({ tone: 'neutral', title: '暂无新的高优先级通知', message: '待办事项已汇总在运营概览。' })}><Icon name="bell" size={16} /></IconButton>
           </div>
@@ -192,9 +116,9 @@ function OpsWorkspaceInner() {
       <div className="ops-layout">
         {mobileOpen && <button type="button" className="ops-mobile-scrim" aria-label="关闭导航" onClick={() => setMobileOpen(false)} />}
         <aside className={`ops-sidebar${mobileOpen ? ' mobile-open' : ''}`}>
-          <div className="ops-brand">
-            <span className="ops-brand-symbol"><span /><span /></span>
-            <div><strong>ARC</strong><span>AI Operations</span></div>
+          <div className="ops-sidebar-top">
+            <div className="ops-breadcrumb"><span>AI Operations</span><i>/</i><strong>{current.title}</strong></div>
+            <IconButton label={collapsed ? '展开导航' : '折叠导航'} className="ops-desktop-menu" onClick={() => setCollapsed(value => !value)}><Icon name="panel" size={17} /></IconButton>
           </div>
           <nav aria-label="运营平台导航">
             {grouped.map(([group, items]) => (
@@ -232,24 +156,6 @@ function OpsWorkspaceInner() {
         </main>
       </div>
 
-      {commandOpen && (
-        <div className="ops-command-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setCommandOpen(false); }}>
-          <div className="ops-command" role="dialog" aria-modal="true" aria-label="命令面板">
-            <label className="ops-command-input"><Icon name="search" size={16} /><input ref={commandInput} value={commandQuery} onChange={event => { setCommandQuery(event.target.value); setCommandIndex(0); }} onKeyDown={onCommandKeyDown} placeholder="搜索页面或执行命令…" /><kbd>ESC</kbd></label>
-            <div className="ops-command-results">
-              <span className="ops-command-label">{commandQuery ? '搜索结果' : '快速访问'}</span>
-              {commandItems.length === 0 ? <div className="ops-command-empty">没有匹配的命令</div> : commandItems.map((item, index) => (
-                <button type="button" key={item.id} className={index === commandIndex ? 'active' : ''} onMouseEnter={() => setCommandIndex(index)} onClick={() => { item.run(); setCommandOpen(false); }}>
-                  <span className="ops-command-icon"><Icon name={item.icon} size={15} /></span>
-                  <span><strong>{item.label}</strong><small>{item.hint}</small></span>
-                  {index === commandIndex && <kbd>↵</kbd>}
-                </button>
-              ))}
-            </div>
-            <footer><span><kbd>↑</kbd><kbd>↓</kbd> 导航</span><span><kbd>↵</kbd> 打开</span><span><kbd>ESC</kbd> 关闭</span></footer>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

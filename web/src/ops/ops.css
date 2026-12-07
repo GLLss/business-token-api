@@ -1,31 +1,4 @@
-.ops-root[data-theme='dark'] {
-  --ops-bg: #0a0c0f;
-  --ops-surface: #0e1115;
-  --ops-surface-alt: #11151a;
-  --ops-raised: #151a20;
-  --ops-hover: #191f27;
-  --ops-selected: #1b2638;
-  --ops-border: #242a33;
-  --ops-border-soft: #1a2027;
-  --ops-text: #edf0f4;
-  --ops-text-secondary: #adb5c1;
-  --ops-muted: #747e8c;
-  --ops-primary: #84a9ee;
-  --ops-primary-strong: #a8c4ff;
-  --ops-primary-soft: rgba(132, 169, 238, 0.1);
-  --ops-success: #69b995;
-  --ops-success-soft: rgba(105, 185, 149, 0.1);
-  --ops-warning: #d1a463;
-  --ops-warning-soft: rgba(209, 164, 99, 0.11);
-  --ops-danger: #df777b;
-  --ops-danger-soft: rgba(223, 119, 123, 0.1);
-  --ops-grid: #20262e;
-  --ops-overlay: rgba(3, 5, 8, 0.72);
-  --ops-modal-shadow: 0 22px 70px rgba(0, 0, 0, 0.48);
-  color-scheme: dark;
-}
-
-.ops-root[data-theme='light'] {
+.ops-root {
   --ops-bg: #f3f5f7;
   --ops-surface: #ffffff;
   --ops-surface-alt: #f8fafc;
@@ -50,9 +23,6 @@
   --ops-overlay: rgba(18, 23, 29, 0.45);
   --ops-modal-shadow: 0 24px 64px rgba(26, 34, 44, 0.18);
   color-scheme: light;
-}
-
-.ops-root {
   --ops-topbar: 52px;
   --ops-sidebar: 224px;
   --ops-sidebar-collapsed: 62px;
@@ -140,7 +110,7 @@
   position: relative;
   z-index: 30;
   display: grid;
-  grid-template-columns: 1fr minmax(280px, 400px) 1fr;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   height: var(--ops-topbar);
   padding: 0 12px 0 10px;
@@ -211,47 +181,6 @@
 
 .ops-mobile-menu {
   display: none;
-}
-
-.ops-command-trigger {
-  display: flex;
-  align-items: center;
-  justify-self: center;
-  width: min(100%, 390px);
-  height: 30px;
-  padding: 0 7px 0 9px;
-  border: 1px solid var(--ops-border) !important;
-  border-radius: var(--ops-radius-sm);
-  background: var(--ops-surface);
-  color: var(--ops-muted);
-  text-align: left;
-}
-
-.ops-command-trigger:hover {
-  border-color: color-mix(in srgb, var(--ops-border) 60%, var(--ops-primary)) !important;
-  background: var(--ops-surface-alt);
-}
-
-.ops-command-trigger > span {
-  flex: 1;
-  margin-left: 7px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.ops-command-trigger kbd,
-.ops-command kbd {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 20px;
-  padding: 0 5px;
-  border: 1px solid var(--ops-border);
-  border-radius: 4px;
-  background: var(--ops-raised);
-  color: var(--ops-muted);
-  font: 10px/1 var(--ops-font);
 }
 
 .ops-env {
@@ -400,8 +329,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 58px;
-  padding: 0 17px;
+  height: var(--ops-topbar);
+  padding-right: 4px;
   overflow: hidden;
 }
 
@@ -450,6 +379,23 @@
   color: var(--ops-muted);
   font-size: 9.5px;
   letter-spacing: 0.03em;
+}
+
+.ops-sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px;
+}
+
+.sidebar-collapsed .ops-sidebar-top {
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.sidebar-collapsed .ops-breadcrumb {
+  display: none;
 }
 
 .ops-sidebar nav {
@@ -611,12 +557,6 @@
   gap: 5px;
 }
 
-.sidebar-collapsed .ops-brand {
-  justify-content: center;
-  padding: 0;
-}
-
-.sidebar-collapsed .ops-brand > div,
 .sidebar-collapsed .ops-sidebar nav h2,
 .sidebar-collapsed .ops-sidebar nav a > span,
 .sidebar-collapsed .ops-health-card div,
@@ -2750,141 +2690,6 @@
   color: var(--ops-muted);
 }
 
-.ops-command-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 110;
-  display: flex;
-  justify-content: center;
-  padding-top: min(18vh, 150px);
-  background: var(--ops-overlay);
-  animation: ops-fade-in 100ms ease-out;
-}
-
-.ops-command {
-  display: flex;
-  width: min(560px, calc(100vw - 30px));
-  height: fit-content;
-  max-height: 520px;
-  flex-direction: column;
-  border: 1px solid var(--ops-border);
-  border-radius: 8px;
-  background: var(--ops-surface);
-  box-shadow: var(--ops-modal-shadow);
-  animation: ops-modal-in 150ms cubic-bezier(0.2, 0, 0, 1);
-  overflow: hidden;
-}
-
-.ops-command-input {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 48px;
-  padding: 0 13px;
-  border-bottom: 1px solid var(--ops-border);
-  color: var(--ops-muted);
-}
-
-.ops-command-input input {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ops-text);
-  font-size: 13px;
-}
-
-.ops-command-input input::placeholder {
-  color: var(--ops-muted);
-}
-
-.ops-command-results {
-  padding: 7px;
-  overflow-y: auto;
-}
-
-.ops-command-label {
-  display: block;
-  padding: 5px 7px;
-  color: var(--ops-muted);
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.ops-command-results button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 5px 8px;
-  border-radius: 5px;
-  text-align: left;
-}
-
-.ops-command-results button.active {
-  background: var(--ops-raised);
-}
-
-.ops-command-icon {
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border: 1px solid var(--ops-border);
-  border-radius: 5px;
-  color: var(--ops-muted);
-}
-
-.ops-command-results button > span:nth-child(2) {
-  display: grid;
-  flex: 1;
-}
-
-.ops-command-results strong {
-  font-size: 10.5px;
-  font-weight: 520;
-}
-
-.ops-command-results small {
-  color: var(--ops-muted);
-  font-size: 9px;
-}
-
-.ops-command-empty {
-  padding: 28px;
-  color: var(--ops-muted);
-  font-size: 10px;
-  text-align: center;
-}
-
-.ops-command > footer {
-  display: flex;
-  gap: 15px;
-  min-height: 34px;
-  align-items: center;
-  padding: 0 12px;
-  border-top: 1px solid var(--ops-border-soft);
-  color: var(--ops-muted);
-  font-size: 8.5px;
-}
-
-.ops-command > footer span {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.ops-command > footer kbd {
-  height: 17px;
-  min-width: 17px;
-  justify-content: center;
-  padding: 0 3px;
-  font-size: 8px;
-}
-
 .ops-page .ops-table {
   font-size: 11.5px;
 }
@@ -3334,10 +3139,6 @@
 }
 
 @media (max-width: 1080px) {
-  .ops-topbar {
-    grid-template-columns: 1fr 280px 1fr;
-  }
-
   .ops-dashboard-grid,
   .ops-dashboard-secondary,
   .ops-split-grid,
@@ -3407,10 +3208,6 @@
     grid-template-columns: 1fr auto;
   }
 
-  .ops-command-trigger {
-    display: none;
-  }
-
   .ops-desktop-menu {
     display: none;
   }
@@ -3443,12 +3240,6 @@
     width: 224px;
   }
 
-  .sidebar-collapsed .ops-brand {
-    justify-content: flex-start;
-    padding: 0 17px;
-  }
-
-  .sidebar-collapsed .ops-brand > div,
   .sidebar-collapsed .ops-sidebar nav h2,
   .sidebar-collapsed .ops-sidebar nav a > span,
   .sidebar-collapsed .ops-health-card div,
