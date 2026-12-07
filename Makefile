@@ -11,9 +11,11 @@ build:
 
 dev:
 	docker compose up -d
+	go build -o .dev/api ./cmd/api
+	go build -o .dev/worker ./cmd/worker
 	trap 'kill $$api_pid $$worker_pid $$web_pid 2>/dev/null || true' INT TERM EXIT; \
-	go run ./cmd/api & api_pid=$$!; \
-	go run ./cmd/worker & worker_pid=$$!; \
+	.dev/api & api_pid=$$!; \
+	.dev/worker & worker_pid=$$!; \
 	(cd web && npm run dev -- --host 127.0.0.1) & web_pid=$$!; \
 	wait
 
