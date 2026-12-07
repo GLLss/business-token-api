@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -181,6 +182,8 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/organizations/:id/members", opsOrganizationMembers(governanceStore))
 	ops.POST("/organizations/:id/members", requirePermission("operations:customer:write"), addOrganizationMember(store))
 	ops.PATCH("/organizations/:id/members/:user_id/role", requirePermission("operations:customer:write"), setOrganizationAdmin(store))
+	ops.PUT("/organizations/:id/ip-whitelist", requirePermission("operations:customer:write"), setOrgIPWhitelist(governanceStore, store))
+	ops.POST("/organizations/:id/admin", requirePermission("operations:customer:write"), setOrgAdmin(governanceStore, store))
 	ops.GET("/users", requirePermission("operations:user:read"), opsUsers(governanceStore))
 	ops.POST("/users/bulk-status", requirePermission("operations:user:status"), bulkUpdateOpsUserStatus(governanceStore, store))
 	ops.GET("/internal-users", requirePermission("operations:user:read"), opsInternalUsers(governanceStore))
@@ -2422,5 +2425,72 @@ func deleteHolidayDate(store *governance.Store, auditStore *identity.Store) gin.
 		}
 		auditOperation(auditStore, session, "holiday_calendar", id, "delete_date", map[string]any{"date": date})
 		c.JSON(http.StatusOK, gin.H{"deleted": date})
+	}
+}
+
+func setOrgIPWhitelist(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		request := struct {
+			CIDRs []string `json:"cidrs" binding:"required,max=100,dive,max=64"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ip whitelist request")
+			return
+		}
+		for _, cidr := range request.CIDRs {
+			if !validIPOrCIDR(cidr) {
+				errorResponse(c, http.StatusBadRequest, "invalid ip or cidr: "+cidr)
+				return
+			}
+		}
+		session := current(c)
+		if err := store.SetOrgIPWhitelist(c.Request.Context(), orgID, request.CIDRs); err != nil {
+			errorResponse(c, http.StatusInternalServerError, "update ip whitelist failed")
+			return
+		}
+		auditOperation(auditStore, session, "organization", orgID, "update_ip_whitelist", map[string]any{"cidrs": request.CIDRs})
+		c.JSON(http.StatusOK, gin.H{"cidrs": request.CIDRs})
+	}
+}
+
+func validIPOrCIDR(value string) bool {
+	if strings.Contains(value, "/") {
+		_, _, err := net.ParseCIDR(value)
+		return err == nil
+	}
+	return net.ParseIP(strings.TrimSpace(value)) != nil
+}
+
+func setOrgAdmin(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		request := struct {
+			Email string `json:"email" binding:"required,email,max=255"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid organization admin request")
+			return
+		}
+		session := current(c)
+		item, err := store.SetOrgAdminByEmail(c.Request.Context(), orgID, request.Email)
+		if err != nil {
+			if strings.Contains(err.Error(), "not found") {
+				errorResponse(c, http.StatusNotFound, err.Error())
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "update organization admin failed")
+			return
+		}
+		auditOperation(auditStore, session, "organization", orgID, "set_admin", map[string]any{"email": item.Email, "user_id": item.UserID})
+		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }

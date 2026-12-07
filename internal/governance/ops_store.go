@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -90,6 +91,8 @@ type OpsOrganization struct {
 	RemainingMicroCredits int64     `json:"remaining_micro_credits"`
 	AccessRegion          string    `json:"access_region"`
 	AdminEmail            string    `json:"admin_email"`
+	AdminName             string    `json:"admin_name"`
+	IPWhitelist           []string  `json:"ip_whitelist"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
@@ -350,6 +353,9 @@ func (s *Store) OpsOrganizations(ctx context.Context) ([]OpsOrganization, error)
 		                 WHERE a.org_id=o.id AND a.enabled=true ORDER BY a.id LIMIT 1),'*'),
 		       COALESCE((SELECT u.email FROM org_users m JOIN users u ON u.id=m.user_id
 		                 WHERE m.org_id=o.id AND m.role='admin' LIMIT 1),''),
+		       COALESCE((SELECT u.display_name FROM org_users m JOIN users u ON u.id=m.user_id
+		                 WHERE m.org_id=o.id AND m.role='admin' LIMIT 1),''),
+		       COALESCE((SELECT os.ip_whitelist FROM org_settings os WHERE os.org_id=o.id),''),
 		       o.created_at,o.updated_at
 		FROM organizations o
 		LEFT JOIN org_users m ON m.org_id=o.id
@@ -364,10 +370,18 @@ func (s *Store) OpsOrganizations(ctx context.Context) ([]OpsOrganization, error)
 	items := []OpsOrganization{}
 	for rows.Next() {
 		item := OpsOrganization{}
+		var ipWhitelist string
 		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Status, &item.RiskLevel,
 			&item.HealthScore, &item.MemberCount, &item.ContractNo, &item.BillingMode,
-			&item.RemainingMicroCredits, &item.AccessRegion, &item.AdminEmail, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			&item.RemainingMicroCredits, &item.AccessRegion, &item.AdminEmail, &item.AdminName,
+			&ipWhitelist, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
+		}
+		item.IPWhitelist = []string{}
+		for _, cidr := range strings.Split(ipWhitelist, ",") {
+			if value := strings.TrimSpace(cidr); value != "" {
+				item.IPWhitelist = append(item.IPWhitelist, value)
+			}
 		}
 		items = append(items, item)
 	}
@@ -586,4 +600,59 @@ func percentChange(current, previous float64) float64 {
 		return math.Copysign(9.99, value)
 	}
 	return value
+}
+
+// SetOrgIPWhitelist stores the customer's allowed source addresses in
+// org_settings as a comma separated list. Empty slice clears the list.
+func (s *Store) SetOrgIPWhitelist(ctx context.Context, orgID int64, cidrs []string) error {
+	cleaned := []string{}
+	for _, cidr := range cidrs {
+		if value := strings.TrimSpace(cidr); value != "" {
+			cleaned = append(cleaned, value)
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO org_settings(org_id,ip_whitelist) VALUES($1,$2)
+		ON CONFLICT (org_id) DO UPDATE SET ip_whitelist=EXCLUDED.ip_whitelist,updated_at=now()`,
+		orgID, strings.Join(cleaned, ","))
+	return err
+}
+
+// SetOrgAdminByEmail promotes (or onboards) the user with the given email to
+// the organization's single administrator slot.
+func (s *Store) SetOrgAdminByEmail(ctx context.Context, orgID int64, email string) (OrgAdmin, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return OrgAdmin{}, err
+	}
+	defer tx.Rollback()
+	var userID int64
+	var displayName string
+	if err := tx.QueryRowContext(ctx, `SELECT id,display_name FROM users WHERE lower(email)=lower($1) AND status='active'`, strings.TrimSpace(email)).
+		Scan(&userID, &displayName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return OrgAdmin{}, fmt.Errorf("user with email %s not found", email)
+		}
+		return OrgAdmin{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO org_users(org_id,user_id,role) VALUES($1,$2,'member') ON CONFLICT (org_id,user_id) DO NOTHING`, orgID, userID); err != nil {
+		return OrgAdmin{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE org_users SET role='member' WHERE org_id=$1 AND role='admin'`, orgID); err != nil {
+		return OrgAdmin{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE org_users SET role='admin' WHERE org_id=$1 AND user_id=$2`, orgID, userID); err != nil {
+		return OrgAdmin{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return OrgAdmin{}, err
+	}
+	return OrgAdmin{OrgID: orgID, UserID: userID, Email: strings.TrimSpace(email), DisplayName: displayName}, nil
+}
+
+type OrgAdmin struct {
+	OrgID       int64  `json:"org_id"`
+	UserID      int64  `json:"user_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
 }

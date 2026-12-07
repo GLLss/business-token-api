@@ -18,10 +18,15 @@ import {
 import { request } from '../lib/api';
 import type { ItemsResponse, OpsOrganization } from './types';
 
+interface OrgRow extends OpsOrganization {
+  admin_name: string;
+  ip_whitelist: string[];
+}
+
 export default function OpsOrganizationsPage({ token }: { token: string }) {
   const notify = useToast();
   const navigate = useNavigate();
-  const organizations = useOpsRequest<ItemsResponse<OpsOrganization>>('/api/ops/organizations', token);
+  const organizations = useOpsRequest<ItemsResponse<OrgRow>>('/api/ops/organizations', token);
   const [selectedID, setSelectedID] = useState<number | null>(null);
   const [organizationSearch, setOrganizationSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -30,13 +35,12 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
   const [newName, setNewName] = useState('');
   const [newTimezone, setNewTimezone] = useState('Asia/Shanghai');
   const [adminEmail, setAdminEmail] = useState('');
-  const [showSignPlan, setShowSignPlan] = useState(false);
-  const [signPlanVersionID, setSignPlanVersionID] = useState('');
-  const [signing, setSigning] = useState(false);
-  const planVersions = useOpsRequest<ItemsResponse<{ id: number; plan_name: string; plan_code: string; version_no: number; billing_mode: string; status: string }>>(showSignPlan ? '/api/ops/plan-versions' : null, token);
+  const [settingsOrg, setSettingsOrg] = useState<OrgRow | null>(null);
+  const [ipWhitelistText, setIpWhitelistText] = useState('');
+  const [adminEmailInput, setAdminEmailInput] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
 
   const items = useMemo(() => organizations.data?.items ?? [], [organizations.data]);
-  const selected = useMemo(() => items.find(item => item.id === selectedID) ?? null, [items, selectedID]);
   const filteredOrganizations = useMemo(() => {
     const query = organizationSearch.trim().toLowerCase();
     if (!query) return items;
@@ -67,22 +71,46 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
     }
   };
 
-  const signPlan = async () => {
-    if (!selected || !signPlanVersionID) return;
-    setSigning(true);
+  const openSettings = (org: OrgRow) => {
+    setSettingsOrg(org);
+    setIpWhitelistText((org.ip_whitelist ?? []).join('\n'));
+    setAdminEmailInput('');
+  };
+
+  const saveIpWhitelist = async () => {
+    if (!settingsOrg) return;
+    const cidrs = ipWhitelistText.split(/\n+/).map(value => value.trim()).filter(Boolean);
+    setSavingSettings(true);
     try {
-      await request(`/api/ops/organizations/${selected.id}/contract`, {
-        method: 'POST',
-        body: JSON.stringify({ plan_version_id: Number(signPlanVersionID) })
+      await request(`/api/ops/organizations/${settingsOrg.id}/ip-whitelist`, {
+        method: 'PUT', body: JSON.stringify({ cidrs })
       }, token);
-      notify({ tone: 'success', title: '套餐签约成功', message: `${selected.name} 已绑定所选套餐版本。` });
-      setShowSignPlan(false);
-      setSignPlanVersionID('');
+      notify({ tone: 'success', title: 'IP 白名单已更新', message: `${settingsOrg.name} 共 ${cidrs.length} 条规则` });
       await organizations.reload();
     } catch (cause) {
-      notify({ tone: 'danger', title: '签约失败', message: cause instanceof Error ? cause.message : '请稍后重试' });
+      notify({ tone: 'danger', title: '更新 IP 白名单失败', message: cause instanceof Error ? cause.message : '请稍后重试' });
     } finally {
-      setSigning(false);
+      setSavingSettings(false);
+    }
+  };
+
+  const saveAdmin = async () => {
+    if (!settingsOrg || !adminEmailInput.trim()) {
+      notify({ tone: 'neutral', title: '请填写管理员邮箱', message: '管理员必须是已注册的活跃用户。' });
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      await request(`/api/ops/organizations/${settingsOrg.id}/admin`, {
+        method: 'POST', body: JSON.stringify({ email: adminEmailInput.trim() })
+      }, token);
+      notify({ tone: 'success', title: '客户管理员已更新', message: `${settingsOrg.name} 管理员：${adminEmailInput.trim()}` });
+      setAdminEmailInput('');
+      await organizations.reload();
+    } catch (cause) {
+      notify({ tone: 'danger', title: '更新管理员失败', message: cause instanceof Error ? cause.message : '请稍后重试' });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -94,8 +122,7 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
         meta={<span className="ops-count-badge tabular">{items.length} 个客户</span>}
         actions={<>
           <Button compact onClick={() => void organizations.reload()}><Icon name="refresh" size={14} />刷新</Button>
-          <Button compact tone="primary" onClick={() => setShowCreate(current => !current)}><Icon name="plus" size={14} />新建客户</Button>
-          {selected && <Button compact onClick={() => setShowSignPlan(true)}><Icon name="plus" size={14} />签约套餐</Button>}
+          <Button compact tone="primary" onClick={() => setShowCreate(true)}><Icon name="plus" size={14} />新建客户</Button>
         </>}
       />
 
@@ -105,16 +132,17 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
           <TableShell footer={<><span>{filteredOrganizations.length} 个客户</span><span>点击行选中客户，签约套餐与用户管理在行内操作</span></>}>
             <table className="ops-table ops-compact-table">
               <thead><tr>
-                <th>客户</th><th className="numeric">用户</th><th>接入区域</th><th>合同</th>
-                <th className="numeric">剩余额度</th><th>状态</th><th className="action-col">操作</th>
+                <th>客户</th><th>管理员</th><th>IP 白名单</th><th className="numeric">用户</th>
+                <th className="numeric">剩余额度</th><th>订阅</th><th>状态</th><th className="action-col">操作</th>
               </tr></thead>
               <tbody>{filteredOrganizations.map(item => (
                 <tr key={item.id} className={selectedID === item.id ? 'selected' : ''} onClick={() => setSelectedID(item.id)}>
                   <td><div className="ops-person-cell"><span className="ops-avatar"><Icon name="organizations" size={13} /></span><div><strong>{item.name}</strong><span>{item.code}</span></div></div></td>
+                  <td>{item.admin_name || <span className="muted">未设置</span>}</td>
+                  <td>{(item.ip_whitelist ?? []).length ? <span className="ops-count-badge tabular">{item.ip_whitelist.length} 条</span> : <span className="muted">不限</span>}</td>
                   <td className="numeric tabular">{item.member_count}</td>
-                  <td>{item.access_region}</td>
-                  <td className="ops-code">{item.contract_no || <span className="muted">未签约</span>}</td>
                   <td className="numeric tabular">{(item.remaining_micro_credits / 1_000_000).toLocaleString()}</td>
+                  <td><span className="muted">—</span></td>
                   <td><StatusTag status={item.status === 'active' ? 'success' : 'danger'} label={item.status === 'active' ? '正常' : item.status} /></td>
                   <td className="action-col"><div className="ops-row-actions">
                     <button
@@ -125,8 +153,8 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
                     <button
                       type="button"
                       className="ops-row-action"
-                      onClick={event => { event.stopPropagation(); setSelectedID(item.id); setShowSignPlan(true); }}
-                    >签约</button>
+                      onClick={event => { event.stopPropagation(); openSettings(item); }}
+                    >设置</button>
                   </div></td>
                 </tr>
               ))}</tbody>
@@ -135,37 +163,61 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
         )}
       </Panel>
 
-      {showCreate && (
-        <Panel title="新建客户" description="创建B端客户组织并指定初始管理员。">
-          <form className="ops-inline-form" onSubmit={event => { event.preventDefault(); void createOrganization(); }}>
-            <input value={newCode} onChange={event => setNewCode(event.target.value)} placeholder="客户编码，如 acme" required />
-            <input value={newName} onChange={event => setNewName(event.target.value)} placeholder="客户名称" required />
-            <input value={newTimezone} onChange={event => setNewTimezone(event.target.value)} placeholder="Asia/Shanghai" />
-            <input value={adminEmail} onChange={event => setAdminEmail(event.target.value)} type="email" placeholder="管理员邮箱（已有用户）" required />
-            <Button type="submit" compact tone="primary" disabled={creating}>创建</Button>
-          </form>
-        </Panel>
-      )}
-
       <Modal
-        open={showSignPlan}
-        title="签约套餐"
-        description="为当前选中客户绑定已发布的套餐版本，绑定后网关按套餐限流与模型范围执行。"
-        onClose={() => setShowSignPlan(false)}
+        open={showCreate}
+        title="新建客户"
+        description="创建B端客户组织并指定初始管理员。"
+        width={640}
+        onClose={() => setShowCreate(false)}
         footer={<>
-          <Button compact onClick={() => setShowSignPlan(false)} disabled={signing}>取消</Button>
-          <Button compact tone="primary" disabled={signing || !signPlanVersionID} onClick={signPlan}>确认签约</Button>
+          <Button compact onClick={() => setShowCreate(false)} disabled={creating}>取消</Button>
+          <Button compact tone="primary" disabled={creating} onClick={createOrganization}>创建客户</Button>
         </>}
       >
-        <label className="ops-field"><span>选择已发布套餐版本</span>
-          <select value={signPlanVersionID} onChange={event => setSignPlanVersionID(event.target.value)}>
-            <option value="">选择套餐版本</option>
-            {(planVersions.data?.items ?? []).filter(item => item.status === 'active').map(item => (
-              <option key={item.id} value={item.id}>{item.plan_name} · v{item.version_no} · {item.billing_mode}</option>
-            ))}
-          </select>
-        </label>
-        {selected && <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>签约对象</strong><p>{selected.name} · {selected.code} · 现合同 {selected.contract_no || '未签约'}</p></div></div>}
+        <div className="ops-form-grid">
+          <label className="ops-field"><span>客户编码</span><input type="text" value={newCode} placeholder="如 acme" onChange={event => setNewCode(event.target.value)} /></label>
+          <label className="ops-field"><span>客户名称</span><input type="text" value={newName} placeholder="客户全称" onChange={event => setNewName(event.target.value)} /></label>
+          <label className="ops-field"><span>时区</span><input type="text" value={newTimezone} onChange={event => setNewTimezone(event.target.value)} /></label>
+          <label className="ops-field"><span>管理员邮箱（已有用户）</span><input type="email" value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(settingsOrg)}
+        title="客户设置"
+        description={settingsOrg ? `${settingsOrg.name} · ${settingsOrg.code}` : ''}
+        width={640}
+        onClose={() => setSettingsOrg(null)}
+        footer={<Button compact onClick={() => setSettingsOrg(null)}>关闭</Button>}
+      >
+        <div className="ops-detail-stack">
+          <div>
+            <label className="ops-field"><span>IP 白名单（每行一条 IP 或 CIDR，留空表示不限）</span>
+              <textarea
+                rows={5}
+                value={ipWhitelistText}
+                placeholder={'203.0.113.0/24\n198.51.100.7'}
+                onChange={event => setIpWhitelistText(event.target.value)}
+              />
+            </label>
+            <div className="ops-form-actions">
+              <Button compact tone="primary" disabled={savingSettings || !settingsOrg} onClick={() => { void saveIpWhitelist(); }}>保存白名单</Button>
+            </div>
+          </div>
+          <div>
+            <label className="ops-field"><span>客户管理员（设置为已注册的活跃用户）</span>
+              <input
+                type="email"
+                value={adminEmailInput}
+                placeholder={settingsOrg?.admin_email || 'admin@example.com'}
+                onChange={event => setAdminEmailInput(event.target.value)}
+              />
+            </label>
+            <div className="ops-form-actions">
+              <Button compact tone="primary" disabled={savingSettings || !settingsOrg} onClick={() => { void saveAdmin(); }}>保存管理员</Button>
+            </div>
+          </div>
+        </div>
       </Modal>
     </div>
   );
