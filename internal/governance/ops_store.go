@@ -222,7 +222,7 @@ func (s *Store) OpsDashboard(ctx context.Context, rangeName string, from, until 
 	taskDefinitions := []struct {
 		id, title, taskType, severity, table, where, href string
 	}{
-		{"price-reviews", "价格版本等待审批", "approval", "warning", "price_versions", "status='draft'", "/ops/finance?tab=pricing"},
+		{"price-reviews", "价格版本等待审批", "approval", "warning", "model_price_versions", "status='draft'", "/ops/finance?tab=pricing"},
 		{"release-reviews", "配置版本等待审批", "release", "warning", "config_versions", "status='draft'", "/ops/audit"},
 		{"reconciliation", "对账差异等待处理", "finance", "danger", "reconciliation_differences", "status='open'", "/ops/finance?tab=reconciliation"},
 		{"risk", "生效中的风险处置", "risk", "danger", "risk_controls", "status='active'", "/ops/organizations"},

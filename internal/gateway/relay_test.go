@@ -14,7 +14,9 @@ import (
 	"business-token-api/internal/quota"
 )
 
-type memoryGatewayStore struct{}
+type memoryGatewayStore struct {
+	commits []quota.Reservation
+}
 
 func (s *memoryGatewayStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
 	orgID := int64(1)
@@ -42,6 +44,7 @@ func (s *memoryGatewayStore) Commit(_ context.Context, reservation quota.Reserva
 	if actual > reservation.EstimatedMicroCredits {
 		return io.ErrShortWrite
 	}
+	s.commits = append(s.commits, reservation)
 	return nil
 }
 func (s *memoryGatewayStore) Release(context.Context, quota.Reservation) error { return nil }
@@ -129,5 +132,32 @@ func TestAnthropicUsageIncludesCacheWrite(t *testing.T) {
 	usage := usageFromAnthropic(AnthropicUsage{InputTokens: 10, OutputTokens: 4, CacheCreationInputTokens: 2, CacheReadInputTokens: 1})
 	if usage.CacheWriteTokens != 2 || usage.CachedTokens != 1 || usage.TotalTokens != 17 {
 		t.Fatalf("usage=%+v", usage)
+	}
+}
+
+type personalGatewayStore struct {
+	*memoryGatewayStore
+}
+
+func (s *personalGatewayStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
+	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
+	ctx.Contract = nil
+	return ctx, err
+}
+
+func TestGatewayPersonalKeyBillsWithoutContract(t *testing.T) {
+	store := &memoryGatewayStore{}
+	service := NewService(&personalGatewayStore{memoryGatewayStore: store}, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`}, nil, pricing.NewTestStore(), nullLogger{})
+	service.Start()
+	defer service.Stop()
+
+	result := service.RelayChat(context.Background(), "personal-key", "127.0.0.1:5000",
+		ChatRequest{Model: "model", Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}}, MaxTokens: 10},
+		"personal-request", "trace", "")
+	if result.HTTPStatus != http.StatusOK || result.Error != nil {
+		t.Fatalf("personal request failed: result=%+v body=%s", result, result.Body)
+	}
+	if len(store.commits) != 1 || store.commits[0].UserID != 10 {
+		t.Fatalf("commits=%+v want one reservation with user_id=10", store.commits)
 	}
 }

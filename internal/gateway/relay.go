@@ -200,7 +200,8 @@ func (s *Service) record(request identity.UsageRequest) {
 	select {
 	case s.queue <- request:
 	default:
-		s.logger.Error("usage request queue is full", map[string]any{"request_id": request.RequestID})
+		s.logger.Error("usage request queue is full; persisting inline", map[string]any{"request_id": request.RequestID})
+		s.write(request)
 	}
 }
 func (s *Service) write(request identity.UsageRequest) {
@@ -293,6 +294,7 @@ func (s *Service) prepare(ctx context.Context, apiKey, clientIP string, request 
 	if err != nil {
 		return gatewayCtx, model, decision, limits, nil, gatewayResult(http.StatusInternalServerError, "QUOTA_ERROR", "quota reservation failed", requestID, traceID)
 	}
+	reservation.UserID = gatewayCtx.User.ID
 	if err := s.store.Freeze(ctx, reservation); err != nil {
 		s.logger.Error("gateway quota freeze failed", map[string]any{"request_id": requestID, "error": err.Error()})
 		_ = s.store.Release(ctx, *reservation)
@@ -620,7 +622,7 @@ func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayCont
 	if err != nil {
 		price = pricing.Price{Version: "fallback-v1"}
 	}
-	planSelector := gatewayCtx.Contract.BillingMode
+	planSelector := billingMode(gatewayCtx)
 	seatSelector := "none"
 	if gatewayCtx.Seat != nil {
 		seatSelector = gatewayCtx.Seat.SeatType

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 )
 
 type Store struct{ db *sql.DB }
@@ -16,15 +15,14 @@ var ErrPriceUnavailable = errors.New("model price unavailable")
 
 func (s *Store) Price(ctx context.Context, model string, priceVersionID int64) (Price, error) {
 	p := Price{Model: model, Version: "model-price-v1"}
-	var updatedAt time.Time
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id,input_micro_credits_per_million,output_micro_credits_per_million,
 		       cache_read_micro_credits_per_million,cache_write_micro_credits_per_million,
-		       tool_micro_credits_per_million,updated_at
+		       tool_micro_credits_per_million
 		FROM model_price_versions
 		WHERE model=$1 AND status='active' AND ($2=0 OR id=$2)`, model, priceVersionID).
 		Scan(&p.ID, &p.InputMicroPerMillion, &p.OutputMicroPerMillion, &p.CacheReadMicroPerMillion,
-			&p.CacheWriteMicroPerMillion, &p.ToolMicroPerMillion, &updatedAt)
+			&p.CacheWriteMicroPerMillion, &p.ToolMicroPerMillion)
 	if err != nil {
 		return Price{}, fmt.Errorf("%w: %v", ErrPriceUnavailable, err)
 	}

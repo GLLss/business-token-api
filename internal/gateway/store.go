@@ -268,7 +268,7 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 			model_id,model,upstream_model,route_snapshot,protocol,channel_id,binding_id,status,upstream_status,error_code,error,input_tokens,output_tokens,
 			cache_write_tokens,cached_tokens,tool_tokens,total_tokens,base_micro_credits,final_micro_credits,price_version,ratio_version,
 			price_version_id,ratio_micro,price_snapshot,ratio_snapshot,billing_status,latency_ms,stream,first_token_latency_ms,upstream_disconnected)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37)`,
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)`,
 		request.RequestID, request.IDempotencyKey, request.TraceID, request.OrgID, nullInt64(request.SeatID), request.UserID,
 		request.APIKeyID, request.ProjectID, modelID, request.Model, request.UpstreamModel, routeRaw,
 		defaultProtocol(request.Protocol), nullInt64ID(request.ChannelID), nullInt64ID(request.BindingID), request.Status,
@@ -455,9 +455,11 @@ func (s *DBStore) Commit(ctx context.Context, reservation quota.Reservation, act
 	if idempotency == "" {
 		idempotency = "commit-" + reservation.RequestID
 	}
-	var userID int64
-	if err := tx.QueryRowContext(ctx, `SELECT user_id FROM usage_requests WHERE request_id=$1`, reservation.RequestID).Scan(&userID); err != nil {
-		return err
+	userID := reservation.UserID
+	if userID == 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT user_id FROM api_keys WHERE id=$1`, reservation.APIKeyID).Scan(&userID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO billing_transactions(idempotency_key,request_id,org_id,seat_id,api_key_id,user_id,billing_type,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { request } from '../lib/api';
 import {
-  Button, ConfirmDialog, Drawer, EmptyState, ErrorState, Icon, LoadingRows, PageHeader, Panel,
+  Button, ConfirmDialog, Drawer, EmptyState, ErrorState, Icon, LoadingRows, Modal, PageHeader, Panel,
   SearchInput, Select, StatusTag, Switch, TableShell, useOpsRequest, useToast
 } from './components';
 import type { ItemsResponse } from './types';
@@ -101,8 +101,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
   const [showModelForm, setShowModelForm] = useState(false);
   const [modelForm, setModelForm] = useState({ model_id: '', display_name: '', protocols: ['openai_compatible'] as Protocol[] });
   const [editingModel, setEditingModel] = useState<CatalogModel | null>(null);
-  const [modelEditForm, setModelEditForm] = useState({ display_name: '', protocols: [] as Protocol[], status: 'active' });
   const [priceForm, setPriceForm] = useState({ input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  const [channelModelsView, setChannelModelsView] = useState<CatalogChannel | null>(null);
   const [pendingBinding, setPendingBinding] = useState<DisplayBinding | null>(null);
 
   const models = useOpsRequest<ItemsResponse<CatalogModel>>('/api/admin/models', token);
@@ -123,6 +123,17 @@ export default function OpsModelsPage({ token }: { token: string }) {
 
   const visibleBindings = useMemo(() => filterRows(bindingRows, bindingSearch, bindingStatus, item =>
     [item.model_id, item.model_display_name, item.channel_name, item.upstream_model_id]), [bindingRows, bindingSearch, bindingStatus]);
+
+  const channelBindings = useMemo(() => {
+    const grouped = new Map<number, DisplayBinding[]>();
+    bindingRows.forEach(binding => {
+      grouped.set(binding.channel_id, [...(grouped.get(binding.channel_id) ?? []), binding]);
+    });
+    return grouped;
+  }, [bindingRows]);
+
+  const channelModelCount = (channelID: number) => new Set((channelBindings.get(channelID) ?? []).map(item => item.model_id)).size;
+  const viewedChannelBindings = channelModelsView ? channelBindings.get(channelModelsView.id) ?? [] : [];
 
   const visibleModels = useMemo(() => filterRows(models.data?.items ?? [], pricingSearch, pricingStatus, item =>
     [item.model_id, item.display_name]), [models.data, pricingSearch, pricingStatus]);
@@ -258,21 +269,6 @@ export default function OpsModelsPage({ token }: { token: string }) {
     if (saved) setPendingBinding(null);
   };
 
-  const updateModel = async () => {
-    if (!editingModel) return;
-    setSaving(true);
-    try {
-      await request(`/api/admin/models/${editingModel.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ display_name: modelEditForm.display_name, protocols: modelEditForm.protocols, status: modelEditForm.status })
-      }, token);
-      notify({ tone: 'success', title: '模型已更新', message: `${editingModel.model_id} 的聚合信息已保存` });
-      await models.reload();
-    } catch (cause) {
-      notify({ tone: 'danger', title: '保存模型失败', message: cause instanceof Error ? cause.message : '协议变更不能小于现有绑定能力' });
-    } finally { setSaving(false); }
-  };
-
   const createPrice = async () => {
     if (!editingModel) return;
     setSaving(true);
@@ -340,10 +336,10 @@ export default function OpsModelsPage({ token }: { token: string }) {
         actions={<>
           <Button compact onClick={reloadAll}><Icon name="refresh" size={14} />刷新</Button>
           {activeTab === 'channels' && (
-            <Button compact tone="primary" onClick={() => setShowChannelForm(value => !value)}><Icon name="plus" size={14} />添加渠道</Button>
+            <Button compact tone="primary" onClick={() => setShowChannelForm(true)}><Icon name="plus" size={14} />添加渠道</Button>
           )}
           {activeTab === 'bindings' && (
-            <Button compact tone="primary" onClick={() => setShowBindingForm(value => !value)} disabled={!channels.data?.items.length || !models.data?.items.length}>
+            <Button compact tone="primary" onClick={() => setShowBindingForm(true)} disabled={!channels.data?.items.length || !models.data?.items.length}>
               <Icon name="plus" size={14} />添加组合
             </Button>
           )}
@@ -358,46 +354,57 @@ export default function OpsModelsPage({ token }: { token: string }) {
         <button type="button" role="tab" aria-selected={activeTab === 'pricing'} className={activeTab === 'pricing' ? 'active' : ''} onClick={() => setActiveTab('pricing')}>模型定价 <span>{models.data?.items.length ?? 0}</span></button>
       </div>
 
-      {activeTab === 'channels' && showChannelForm && (
-        <Panel title="添加渠道" description="渠道只保存上游连接信息，不承载模型路由参数。">
-          <div className="ops-form-grid">
-            {field('渠道名称', channelForm.name, value => setChannelForm(value2 => ({ ...value2, name: value })))}
-            {field('渠道编码', channelForm.code, value => setChannelForm(value2 => ({ ...value2, code: value })))}
-            {field('API 地址', channelForm.base_url, value => setChannelForm(value2 => ({ ...value2, base_url: value })))}
-            {field('API 密钥', channelForm.api_key, value => setChannelForm(value2 => ({ ...value2, api_key: value })), 'password')}
-          </div>
-          <div className="ops-form-actions">
-            <Button compact tone="primary" disabled={saving || !channelForm.name || !channelForm.code || !channelForm.base_url || channelForm.api_key.length < 8} onClick={createChannel}>创建渠道</Button>
-          </div>
-        </Panel>
-      )}
+      <Modal
+        open={showChannelForm}
+        title="添加渠道"
+        description="渠道只保存上游连接信息，不承载模型路由参数。"
+        width={680}
+        onClose={() => setShowChannelForm(false)}
+        footer={<>
+          <Button compact onClick={() => setShowChannelForm(false)} disabled={saving}>取消</Button>
+          <Button compact tone="primary" disabled={saving || !channelForm.name || !channelForm.code || !channelForm.base_url || channelForm.api_key.length < 8} onClick={createChannel}>创建渠道</Button>
+        </>}
+      >
+        <div className="ops-form-grid">
+          {field('渠道名称', channelForm.name, value => setChannelForm(value2 => ({ ...value2, name: value })))}
+          {field('渠道编码', channelForm.code, value => setChannelForm(value2 => ({ ...value2, code: value })))}
+          {field('API 地址', channelForm.base_url, value => setChannelForm(value2 => ({ ...value2, base_url: value })))}
+          {field('API 密钥', channelForm.api_key, value => setChannelForm(value2 => ({ ...value2, api_key: value })), 'password')}
+        </div>
+        <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>密钥安全</strong><p>密钥加密保存，创建后页面只回显末四位。</p></div></div>
+      </Modal>
 
-      {activeTab === 'bindings' && showBindingForm && (
-        <Panel title="添加模型渠道组合" description="优先级、权重、倍率和暂停状态都只作用于这一条组合。">
-          <div className="ops-form-grid">
-            <label className="ops-field"><span>模型</span>
-              <select value={bindingForm.model_id} onChange={event => setBindingForm(value => ({ ...value, model_id: event.target.value }))}>
-                <option value="">选择模型</option>
-                {(models.data?.items ?? []).map(item => <option key={item.id} value={item.id}>{item.model_id}</option>)}
-              </select>
-            </label>
-            <label className="ops-field"><span>渠道</span>
-              <select value={bindingForm.channel_id} onChange={event => setBindingForm(value => ({ ...value, channel_id: event.target.value }))}>
-                <option value="">选择渠道</option>
-                {(channels.data?.items ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            {field('上游模型 ID', bindingForm.upstream_model_id, value => setBindingForm(value2 => ({ ...value2, upstream_model_id: value })))}
-            {field('倍率', bindingForm.ratio, value => setBindingForm(value2 => ({ ...value2, ratio: Number(value) })), 'number')}
-            {field('优先级', bindingForm.priority, value => setBindingForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
-            {field('权重', bindingForm.weight, value => setBindingForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
-          </div>
-          {protocolPicker(bindingForm.protocols, values => setBindingForm(value2 => ({ ...value2, protocols: values })))}
-          <div className="ops-form-actions">
-            <Button compact tone="primary" disabled={saving || !bindingForm.model_id || !bindingForm.channel_id || !bindingForm.upstream_model_id} onClick={createBinding}>创建组合</Button>
-          </div>
-        </Panel>
-      )}
+      <Modal
+        open={showBindingForm}
+        title="添加模型渠道组合"
+        description="优先级、权重、倍率和暂停状态都只作用于这一条组合。"
+        width={720}
+        onClose={() => setShowBindingForm(false)}
+        footer={<>
+          <Button compact onClick={() => setShowBindingForm(false)} disabled={saving}>取消</Button>
+          <Button compact tone="primary" disabled={saving || !bindingForm.model_id || !bindingForm.channel_id || !bindingForm.upstream_model_id || !bindingForm.protocols.length} onClick={createBinding}>创建组合</Button>
+        </>}
+      >
+        <div className="ops-form-grid">
+          <label className="ops-field"><span>模型</span>
+            <select value={bindingForm.model_id} onChange={event => setBindingForm(value => ({ ...value, model_id: event.target.value }))}>
+              <option value="">选择模型</option>
+              {(models.data?.items ?? []).map(item => <option key={item.id} value={item.id}>{item.model_id}</option>)}
+            </select>
+          </label>
+          <label className="ops-field"><span>渠道</span>
+            <select value={bindingForm.channel_id} onChange={event => setBindingForm(value => ({ ...value, channel_id: event.target.value }))}>
+              <option value="">选择渠道</option>
+              {(channels.data?.items ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          {field('上游模型 ID', bindingForm.upstream_model_id, value => setBindingForm(value2 => ({ ...value2, upstream_model_id: value })))}
+          {field('倍率', bindingForm.ratio, value => setBindingForm(value2 => ({ ...value2, ratio: Number(value) })), 'number')}
+          {field('优先级', bindingForm.priority, value => setBindingForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
+          {field('权重', bindingForm.weight, value => setBindingForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
+        </div>
+        {protocolPicker(bindingForm.protocols, values => setBindingForm(value2 => ({ ...value2, protocols: values })))}
+      </Modal>
 
       {activeTab === 'pricing' && showModelForm && (
         <Panel title="添加模型" description="这是对外稳定模型 ID，定价和多渠道调用都聚合到这一条记录。">
@@ -425,7 +432,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
           ) : (
             <TableShell footer={<span>显示 {visibleChannels.length} 个渠道</span>}>
               <table className="ops-table">
-                <thead><tr><th>渠道</th><th>API 地址</th><th>密钥</th><th>状态</th><th className="action-col">操作</th></tr></thead>
+                <thead><tr><th>渠道</th><th>API 地址</th><th>密钥</th><th>绑定模型</th><th>状态</th><th className="action-col">操作</th></tr></thead>
                 <tbody>{visibleChannels.map(item => (
                   <tr key={item.id}>
                     <td>
@@ -436,6 +443,13 @@ export default function OpsModelsPage({ token }: { token: string }) {
                     </td>
                     <td className="ops-code">{item.base_url}</td>
                     <td className="tabular">****{item.api_key_last4}</td>
+                    <td>
+                      {channelModelCount(item.id) > 0 ? (
+                        <button type="button" className="ops-count-link tabular" onClick={() => setChannelModelsView(item)}>
+                          {channelModelCount(item.id)} 个模型<Icon name="chevronRight" size={12} />
+                        </button>
+                      ) : <span className="muted">未绑定</span>}
+                    </td>
                     <td><StatusTag status={item.status} label={statusLabel(item.status, '启用')} /></td>
                     <td className="action-col">
                       <Button compact onClick={() => {
@@ -545,10 +559,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
                     <td className="tabular">{item.active_price ? priceText(item.active_price.cache_write_micro_credits_per_million) : '—'}</td>
                     <td className="tabular">{item.active_price ? `v${item.active_price.version_no}` : '—'}</td>
                     <td className="action-col">
-                      <Button compact onClick={() => {
-                        setEditingModel(item);
-                        setModelEditForm({ display_name: item.display_name, protocols: [...item.protocols], status: item.status });
-                      }}>编辑</Button>
+                      <Button compact onClick={() => setEditingModel(item)}>编辑</Button>
                     </td>
                   </tr>
                 ))}</tbody>
@@ -557,6 +568,34 @@ export default function OpsModelsPage({ token }: { token: string }) {
           )}
         </Panel>
       )}
+
+      <Modal
+        open={Boolean(channelModelsView)}
+        title="渠道已绑定模型"
+        description={channelModelsView ? `${channelModelsView.name} · ${channelModelsView.code} · ${channelModelCount(channelModelsView.id)} 个模型` : ''}
+        width={760}
+        onClose={() => setChannelModelsView(null)}
+      >
+        {viewedChannelBindings.length === 0 ? (
+          <EmptyState title="该渠道暂未绑定模型" description="前往「模型渠道」页签为模型添加这条渠道的供给组合。" />
+        ) : (
+          <div className="ops-table-scroll">
+            <table className="ops-table">
+              <thead><tr><th>模型</th><th>上游模型</th><th>协议</th><th className="numeric">倍率</th><th className="numeric">优先级 / 权重</th><th>状态</th></tr></thead>
+              <tbody>{viewedChannelBindings.map(item => (
+                <tr key={item.id}>
+                  <td><div className="ops-stacked-cell"><strong>{item.model_id}</strong><span>{item.model_display_name}</span></div></td>
+                  <td className="ops-code">{item.upstream_model_id}</td>
+                  <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
+                  <td className="numeric tabular">{ratioText(item.ratio_micro)}</td>
+                  <td className="numeric tabular">{item.priority} / {item.weight}</td>
+                  <td><StatusTag status={item.status} label={statusLabel(item.status, '启用', '已暂停')} /></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(pendingBinding)}
@@ -609,18 +648,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
       <Drawer open={Boolean(editingModel)} className="ops-model-editor" title={`定价 ${editingModel?.model_id ?? ''}`} subtitle={editingModel?.display_name} onClose={() => setEditingModel(null)}>
         {editingModel && (
           <div className="ops-detail-stack">
-            <div className="ops-detail-hero"><StatusTag status={editingModel.status} label={statusLabel(editingModel.status, '在线', '已下线')} /><strong>{editingModel.model_id}</strong><span>{editingModel.binding_count} 个渠道组合</span></div>
-
-            <div className="ops-form-grid">
-              {field('展示名', modelEditForm.display_name, value => setModelEditForm(value2 => ({ ...value2, display_name: value })))}
-              <label className="ops-field"><span>模型状态</span>
-                <select value={modelEditForm.status} onChange={event => setModelEditForm(value2 => ({ ...value2, status: event.target.value }))}>
-                  <option value="active">在线</option><option value="disabled">下线</option>
-                </select>
-              </label>
-            </div>
-            {protocolPicker(modelEditForm.protocols, values => setModelEditForm(value2 => ({ ...value2, protocols: values })))}
-            <div className="ops-form-actions"><Button compact tone="primary" disabled={saving} onClick={updateModel}>保存模型信息</Button></div>
+            <div className="ops-detail-hero"><StatusTag status={editingModel.status} label={statusLabel(editingModel.status, '在线', '已下线')} /><strong>{editingModel.model_id}</strong><span>{editingModel.display_name} · {editingModel.binding_count} 个渠道组合</span></div>
+            <div className="ops-tag-row">{editingModel.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div>
 
             <h4>新建价格版本</h4>
             <div className="ops-form-grid">

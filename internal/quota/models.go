@@ -45,6 +45,7 @@ type Allocation struct {
 
 type Reservation struct {
 	RequestID             string          `json:"request_id"`
+	UserID                int64           `json:"user_id,omitempty"`
 	IDempotencyKey        string          `json:"idempotency_key,omitempty"`
 	OwnerType             string          `json:"owner_type"`
 	OwnerID               int64           `json:"owner_id"`
