@@ -189,6 +189,7 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/customers", listCustomers(governanceStore))
 	ops.GET("/customers/:id", customerDetail(governanceStore))
 	ops.GET("/plans", planCatalog(governanceStore))
+	ops.GET("/ratio-versions", ratioVersions(governanceStore))
 	ops.GET("/price-versions", priceVersions(governanceStore))
 	ops.GET("/channels", channels(governanceStore))
 	ops.GET("/routing-rules", routingRules(governanceStore))
@@ -198,6 +199,11 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/risk-controls", riskControls(governanceStore))
 	ops.GET("/metrics", operationsMetrics(governanceStore))
 
+	ops.POST("/ratio-versions", requirePermission("operations:price:submit"), createRatioVersion(governanceStore, store))
+	ops.POST("/ratio-versions/:id/approve", requirePermission("operations:price:approve"), approveRatioVersion(governanceStore, store))
+	ops.POST("/ratio-versions/:id/publish", requirePermission("operations:price:publish"), publishRatioVersion(governanceStore, store))
+	ops.POST("/ratio-versions/:id/disable", requirePermission("operations:price:publish"), disableRatioVersion(governanceStore, store))
+	ops.POST("/ratio-versions/:id/rollback", requirePermission("operations:price:publish"), rollbackRatioVersion(governanceStore, store))
 	ops.POST("/price-versions", requirePermission("operations:price:submit"), createPriceVersion(governanceStore, store))
 	ops.POST("/price-versions/:id/approve", requirePermission("operations:price:approve"), approvePriceVersion(governanceStore, store))
 	ops.POST("/price-versions/:id/publish", requirePermission("operations:price:publish"), publishPriceVersion(governanceStore, store))
@@ -1753,6 +1759,167 @@ func operationsMetrics(store *governance.Store) gin.HandlerFunc {
 			errorResponse(c, http.StatusInternalServerError, "load operations metrics failed")
 			return
 		}
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func ratioVersions(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.DefaultQuery("org_id", "0"), 10, 64)
+		if err != nil || orgID < 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		items, err := store.ListRatioVersions(c.Request.Context(), c.Query("scope"), c.Query("status"), orgID)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load ratio versions failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func createRatioVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := struct {
+			ScopeType   string     `json:"scope_type" binding:"required,oneof=global model org plan seat scene ability"`
+			Selector    string     `json:"selector" binding:"omitempty,max=128"`
+			OrgID       int64      `json:"org_id" binding:"omitempty,min=1"`
+			RatioMicro  int64      `json:"ratio_micro" binding:"required,min=1,max=100000000000"`
+			EffectiveAt *time.Time `json:"effective_at"`
+			ExpiresAt   *time.Time `json:"expires_at"`
+			Reason      string     `json:"reason" binding:"required,max=256"`
+			Remark      string     `json:"remark" binding:"omitempty,max=256"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio version request")
+			return
+		}
+		if request.Selector == "" {
+			request.Selector = "*"
+		}
+		if request.ScopeType == "global" && request.Selector != "*" {
+			errorResponse(c, http.StatusBadRequest, "global ratio selector must be *")
+			return
+		}
+		var orgID *int64
+		if request.ScopeType == "org" {
+			if request.OrgID == 0 {
+				errorResponse(c, http.StatusBadRequest, "org ratio requires organization id")
+				return
+			}
+			orgID = &request.OrgID
+		} else if request.OrgID != 0 {
+			errorResponse(c, http.StatusBadRequest, "organization id is only valid for org scope")
+			return
+		}
+		effectiveAt := time.Now().UTC()
+		if request.EffectiveAt != nil {
+			effectiveAt = request.EffectiveAt.UTC()
+		}
+		session := current(c)
+		item, err := store.CreateRatioVersion(c.Request.Context(), governance.RatioVersionInput{
+			ScopeType: request.ScopeType, Selector: request.Selector, OrgID: orgID,
+			RatioMicro: request.RatioMicro, EffectiveAt: effectiveAt, ExpiresAt: request.ExpiresAt,
+			Reason: request.Reason, Remark: request.Remark, CreatedBy: session.User.ID,
+		})
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "create ratio version failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_version", item.ID, "create", map[string]any{
+			"version": item.Version, "scope_type": item.ScopeType, "selector": item.Selector, "ratio_micro": item.RatioMicro,
+		})
+		c.JSON(http.StatusCreated, gin.H{"item": item})
+	}
+}
+
+func approveRatioVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio version id")
+			return
+		}
+		session := current(c)
+		item, err := store.ApproveRatioVersion(c.Request.Context(), id, session.User.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "ratio version requires a different approver")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "approve ratio version failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_version", item.ID, "approve", map[string]any{"version": item.Version})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func publishRatioVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio version id")
+			return
+		}
+		session := current(c)
+		item, err := store.PublishRatioVersion(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "ratio version must be approved")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "publish ratio version failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_version", item.ID, "publish", map[string]any{
+			"version": item.Version, "scope_type": item.ScopeType, "selector": item.Selector, "ratio_micro": item.RatioMicro,
+		})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func disableRatioVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio version id")
+			return
+		}
+		session := current(c)
+		item, err := store.DisableRatioVersion(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "ratio version must be active")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "disable ratio version failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_version", item.ID, "disable", map[string]any{"version": item.Version})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func rollbackRatioVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio version id")
+			return
+		}
+		session := current(c)
+		item, err := store.RollbackRatioVersion(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "ratio version must be active")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "rollback ratio version failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_version", item.ID, "rollback", map[string]any{"version": item.Version})
 		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }

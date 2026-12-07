@@ -249,3 +249,22 @@ type OperationsMetrics struct {
 	MQLag           int64   `json:"mq_lag"`
 	BillingPending  int64   `json:"billing_pending"`
 }
+
+type RatioVersion struct {
+	ID             int64      `json:"id"`
+	Version        string     `json:"version"`
+	ScopeType      string     `json:"scope_type"`
+	Selector       string     `json:"selector"`
+	OrgID          *int64     `json:"org_id,omitempty"`
+	RatioMicro     int64      `json:"ratio_micro"`
+	Status         string     `json:"status"`
+	EffectiveAt    time.Time  `json:"effective_at"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Reason         string     `json:"reason"`
+	Remark         string     `json:"remark"`
+	CreatedBy      *int64     `json:"created_by,omitempty"`
+	CreatedByName  string     `json:"created_by_name"`
+	ApprovedBy     *int64     `json:"approved_by,omitempty"`
+	ApprovedByName string     `json:"approved_by_name"`
+	CreatedAt      time.Time  `json:"created_at"`
+}

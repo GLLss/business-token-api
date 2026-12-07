@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -107,5 +108,103 @@ func TestAlertRuleEvaluatesAndNotifies(t *testing.T) {
 	}
 	if notifications != 1 {
 		t.Fatalf("expected one notification, got %d", notifications)
+	}
+}
+
+func TestRatioVersionLifecycle(t *testing.T) {
+	database := testDatabase(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store := NewStore(database)
+
+	var creatorID, approverID int64
+	if err := database.QueryRowContext(ctx, `SELECT id FROM internal_users ORDER BY id LIMIT 1`).Scan(&creatorID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `SELECT id FROM internal_users WHERE id<>$1 ORDER BY id LIMIT 1`, creatorID).Scan(&approverID); err != nil {
+		t.Skip("needs at least two internal users for approval separation")
+	}
+	defer database.ExecContext(ctx, `DELETE FROM ratio_versions WHERE created_by=$1 AND reason='governance-test-ratio'`, creatorID)
+
+	input := RatioVersionInput{
+		ScopeType: "model", Selector: "governance-test-model", RatioMicro: 800000,
+		EffectiveAt: time.Now().UTC().Add(-time.Minute), Reason: "governance-test-ratio",
+		Remark: "lifecycle test", CreatedBy: creatorID,
+	}
+	first, err := store.CreateRatioVersion(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != "draft" {
+		t.Fatalf("expected draft, got %s", first.Status)
+	}
+	if _, err := store.ApproveRatioVersion(ctx, first.ID, creatorID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("self-approval must be rejected, err=%v", err)
+	}
+	approved, err := store.ApproveRatioVersion(ctx, first.ID, approverID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != "approved" || approved.ApprovedBy == nil || *approved.ApprovedBy != approverID {
+		t.Fatalf("unexpected approved ratio: %+v", approved)
+	}
+	if _, err := store.PublishRatioVersion(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DisableRatioVersion(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := store.CreateRatioVersion(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Version == first.Version {
+		t.Fatalf("expected distinct version strings: %s", second.Version)
+	}
+	if _, err := store.ApproveRatioVersion(ctx, second.ID, approverID); err != nil {
+		t.Fatal(err)
+	}
+	published, err := store.PublishRatioVersion(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Status != "active" {
+		t.Fatalf("expected active, got %s", published.Status)
+	}
+	var firstStatus string
+	if err := database.QueryRowContext(ctx, `SELECT status FROM ratio_versions WHERE id=$1`, first.ID).Scan(&firstStatus); err != nil {
+		t.Fatal(err)
+	}
+	if firstStatus != "disabled" {
+		t.Fatalf("publishing a new version must disable the old one, got %s", firstStatus)
+	}
+
+	rolledBack, err := store.RollbackRatioVersion(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack.Status != "rolled_back" {
+		t.Fatalf("expected rolled_back, got %s", rolledBack.Status)
+	}
+	if err := database.QueryRowContext(ctx, `SELECT status FROM ratio_versions WHERE id=$1`, first.ID).Scan(&firstStatus); err != nil {
+		t.Fatal(err)
+	}
+	if firstStatus != "active" {
+		t.Fatalf("rollback must restore the previous version, got %s", firstStatus)
+	}
+
+	items, err := store.ListRatioVersions(ctx, "model", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range items {
+		if item.ID == first.ID {
+			found = item.CreatedByName != "" || item.ApprovedByName != ""
+		}
+	}
+	if !found {
+		t.Fatal("created ratio version missing from list")
 	}
 }

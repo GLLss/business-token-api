@@ -930,3 +930,181 @@ func (s *Store) OperationsMetrics(ctx context.Context, from time.Time) (Operatio
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_outbox WHERE published_at IS NULL`).Scan(&metrics.MQLag)
 	return metrics, nil
 }
+
+type RatioVersionInput struct {
+	ScopeType   string
+	Selector    string
+	OrgID       *int64
+	RatioMicro  int64
+	EffectiveAt time.Time
+	ExpiresAt   *time.Time
+	Reason      string
+	Remark      string
+	CreatedBy   int64
+}
+
+const ratioColumns = `r.id,r.version,r.scope_type,r.selector,r.org_id,r.ratio_micro,r.status,
+	r.effective_at,r.expires_at,r.reason,r.remark,r.created_by,COALESCE(c.display_name,''),
+	r.approved_by,COALESCE(a.display_name,''),r.created_at`
+
+func scanRatioVersion(scanner interface{ Scan(...any) error }) (RatioVersion, error) {
+	item := RatioVersion{}
+	var expiresAt sql.NullTime
+	if err := scanner.Scan(&item.ID, &item.Version, &item.ScopeType, &item.Selector, &item.OrgID,
+		&item.RatioMicro, &item.Status, &item.EffectiveAt, &expiresAt, &item.Reason, &item.Remark,
+		&item.CreatedBy, &item.CreatedByName, &item.ApprovedBy, &item.ApprovedByName, &item.CreatedAt); err != nil {
+		return item, err
+	}
+	if expiresAt.Valid {
+		value := expiresAt.Time
+		item.ExpiresAt = &value
+	}
+	return item, nil
+}
+
+func (s *Store) ListRatioVersions(ctx context.Context, scopeType, status string, orgID int64) ([]RatioVersion, error) {
+	query := `SELECT ` + ratioColumns + `
+		FROM ratio_versions r
+		LEFT JOIN internal_users c ON c.id=r.created_by
+		LEFT JOIN internal_users a ON a.id=r.approved_by`
+	conditions := []string{}
+	args := []any{}
+	if scopeType != "" {
+		args = append(args, scopeType)
+		conditions = append(conditions, fmt.Sprintf("r.scope_type=$%d", len(args)))
+	}
+	if status != "" {
+		args = append(args, status)
+		conditions = append(conditions, fmt.Sprintf("r.status=$%d", len(args)))
+	}
+	if orgID > 0 {
+		args = append(args, orgID)
+		conditions = append(conditions, fmt.Sprintf("(r.org_id=$%d OR (r.scope_type='global' AND r.org_id IS NULL))", len(args)))
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	query += ` ORDER BY r.created_at DESC,r.id DESC LIMIT 200`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RatioVersion{}
+	for rows.Next() {
+		item, err := scanRatioVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateRatioVersion(ctx context.Context, input RatioVersionInput) (RatioVersion, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO ratio_versions(version,scope_type,selector,org_id,ratio_micro,status,effective_at,expires_at,reason,remark,created_by)
+		VALUES(
+			'ratio-v'||(SELECT COALESCE(MAX(substring(version from '([0-9]+)')::bigint),0)+1 FROM ratio_versions),
+			$1,$2,$3,$4,'draft',$5,$6,$7,$8,$9)
+		RETURNING id`,
+		input.ScopeType, input.Selector, input.OrgID, input.RatioMicro, input.EffectiveAt, input.ExpiresAt,
+		input.Reason, input.Remark, input.CreatedBy).Scan(&id)
+	if err != nil {
+		return RatioVersion{}, err
+	}
+	return s.GetRatioVersion(ctx, id)
+}
+
+func (s *Store) GetRatioVersion(ctx context.Context, id int64) (RatioVersion, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+ratioColumns+`
+		FROM ratio_versions r
+		LEFT JOIN internal_users c ON c.id=r.created_by
+		LEFT JOIN internal_users a ON a.id=r.approved_by
+		WHERE r.id=$1`, id)
+	return scanRatioVersion(row)
+}
+
+func (s *Store) ApproveRatioVersion(ctx context.Context, versionID, approverID int64) (RatioVersion, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE ratio_versions SET status='approved',approved_by=$2
+		WHERE id=$1 AND status='draft' AND (created_by IS NULL OR created_by<>$2)`,
+		versionID, approverID)
+	if err != nil {
+		return RatioVersion{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return RatioVersion{}, sql.ErrNoRows
+	}
+	return s.GetRatioVersion(ctx, versionID)
+}
+
+func (s *Store) PublishRatioVersion(ctx context.Context, versionID int64) (RatioVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RatioVersion{}, err
+	}
+	defer tx.Rollback()
+	var scopeType, selector string
+	var orgID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE ratio_versions SET status='active'
+		WHERE id=$1 AND status='approved'
+		RETURNING scope_type,selector,org_id`, versionID).Scan(&scopeType, &selector, &orgID); err != nil {
+		return RatioVersion{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE ratio_versions SET status='disabled'
+		WHERE scope_type=$1 AND selector=$2 AND COALESCE(org_id,0)=COALESCE($3,0)
+		  AND status='active' AND id<>$4`, scopeType, selector, orgID, versionID); err != nil {
+		return RatioVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RatioVersion{}, err
+	}
+	return s.GetRatioVersion(ctx, versionID)
+}
+
+func (s *Store) DisableRatioVersion(ctx context.Context, versionID int64) (RatioVersion, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE ratio_versions SET status='disabled'
+		WHERE id=$1 AND status='active'`, versionID)
+	if err != nil {
+		return RatioVersion{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return RatioVersion{}, sql.ErrNoRows
+	}
+	return s.GetRatioVersion(ctx, versionID)
+}
+
+func (s *Store) RollbackRatioVersion(ctx context.Context, versionID int64) (RatioVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RatioVersion{}, err
+	}
+	defer tx.Rollback()
+	var scopeType, selector string
+	var orgID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE ratio_versions SET status='rolled_back'
+		WHERE id=$1 AND status='active'
+		RETURNING scope_type,selector,org_id`, versionID).Scan(&scopeType, &selector, &orgID); err != nil {
+		return RatioVersion{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE ratio_versions SET status='active'
+		WHERE id=(SELECT id FROM ratio_versions
+		          WHERE scope_type=$1 AND selector=$2 AND COALESCE(org_id,0)=COALESCE($3,0)
+		            AND status IN ('disabled','rolled_back') AND id<>$4
+		          ORDER BY created_at DESC,id DESC LIMIT 1)`,
+		scopeType, selector, orgID, versionID); err != nil {
+		return RatioVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RatioVersion{}, err
+	}
+	return s.GetRatioVersion(ctx, versionID)
+}
