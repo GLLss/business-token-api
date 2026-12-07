@@ -34,7 +34,6 @@ type CatalogBinding = {
   channel_name: string;
   upstream_model_id: string;
   protocols: Protocol[];
-  ratio_micro: number;
   priority: number;
   weight: number;
   status: string;
@@ -70,7 +69,6 @@ const protocolLabels: Record<Protocol, string> = {
 };
 
 const statusLabel = (value: string, active: string, disabled = '停用') => value === 'active' ? active : disabled;
-const ratioText = (value: number) => (value / 1_000_000).toFixed(2);
 const priceText = (value?: number) => formatPrice((value ?? 0) / 1_000_000);
 const formatPrice = (value: number) => Number.isInteger(value) ? value.toString() : value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
 
@@ -91,11 +89,11 @@ export default function OpsModelsPage({ token }: { token: string }) {
   const [showBindingForm, setShowBindingForm] = useState(false);
   const [bindingForm, setBindingForm] = useState({
     model_id: '', channel_id: '', upstream_model_id: '', protocols: ['openai_compatible'] as Protocol[],
-    ratio: 1, priority: 100, weight: 100, status: 'active'
+    priority: 100, weight: 100, status: 'active'
   });
   const [editingBinding, setEditingBinding] = useState<DisplayBinding | null>(null);
   const [bindingEditForm, setBindingEditForm] = useState({
-    upstream_model_id: '', protocols: ['openai_compatible'] as Protocol[], ratio: 1, priority: 100, weight: 100, status: 'active'
+    upstream_model_id: '', protocols: ['openai_compatible'] as Protocol[], priority: 100, weight: 100, status: 'active'
   });
 
   const [pricingSearch, setPricingSearch] = useState('');
@@ -106,6 +104,18 @@ export default function OpsModelsPage({ token }: { token: string }) {
   const [priceForm, setPriceForm] = useState({ input: 0, output: 0, cache_read: 0, cache_write: 0, input_coeff: 0, cached_coeff: 0, output_coeff: 0 });
   const [channelModelsView, setChannelModelsView] = useState<CatalogChannel | null>(null);
   const [pendingBinding, setPendingBinding] = useState<DisplayBinding | null>(null);
+
+  const toggleModelStatus = async (model: CatalogModel) => {
+    const next = model.status === 'active' ? 'disabled' : 'active';
+    setSaving(true);
+    try {
+      await request(`/api/admin/models/${model.id}`, { method: 'PATCH', body: JSON.stringify({ status: next }) }, token);
+      notify({ tone: 'success', title: next === 'active' ? '模型已上线' : '模型已下线', message: `${model.model_id} 状态已更新` });
+      await models.reload();
+    } catch (cause) {
+      notify({ tone: 'danger', title: '模型状态更新失败', message: cause instanceof Error ? cause.message : '请稍后重试' });
+    } finally { setSaving(false); }
+  };
 
   const models = useOpsRequest<ItemsResponse<CatalogModel>>('/api/admin/models', token);
   const channels = useOpsRequest<ItemsResponse<CatalogChannel>>('/api/admin/channels', token);
@@ -220,7 +230,6 @@ export default function OpsModelsPage({ token }: { token: string }) {
           channel_id: Number(bindingForm.channel_id),
           upstream_model_id: bindingForm.upstream_model_id,
           protocols: bindingForm.protocols,
-          ratio_micro: Math.round(bindingForm.ratio * 1_000_000),
           priority: bindingForm.priority,
           weight: bindingForm.weight,
           status: bindingForm.status
@@ -228,7 +237,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
       }, token);
       notify({ tone: 'success', title: '模型渠道组合已创建', message: `${bindingForm.upstream_model_id} 已映射到选中渠道` });
       setShowBindingForm(false);
-      setBindingForm({ model_id: '', channel_id: '', upstream_model_id: '', protocols: ['openai_compatible'], ratio: 1, priority: 100, weight: 100, status: 'active' });
+      setBindingForm({ model_id: '', channel_id: '', upstream_model_id: '', protocols: ['openai_compatible'], priority: 100, weight: 100, status: 'active' });
       await models.reload();
     } catch (cause) {
       notify({ tone: 'danger', title: '创建组合失败', message: cause instanceof Error ? cause.message : '请检查模型、渠道和协议' });
@@ -253,7 +262,6 @@ export default function OpsModelsPage({ token }: { token: string }) {
     const saved = await updateBinding(editingBinding.id, {
       upstream_model_id: bindingEditForm.upstream_model_id,
       protocols: bindingEditForm.protocols,
-      ratio_micro: Math.round(bindingEditForm.ratio * 1_000_000),
       priority: bindingEditForm.priority,
       weight: bindingEditForm.weight,
       status: bindingEditForm.status
@@ -328,7 +336,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
   const tabDescription = activeTab === 'channels'
     ? '只维护上游渠道的名称、编码、API 地址和密钥。'
     : activeTab === 'bindings'
-      ? '按渠道和模型的组合管理映射、协议、倍率、优先级、权重和启停。'
+      ? '按渠道和模型的组合管理映射、协议、优先级、权重和启停。'
       : '按稳定模型 ID 聚合管理定价版本；同一模型的多渠道只显示一行。';
 
   return (
@@ -381,7 +389,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
       <Modal
         open={showBindingForm}
         title="添加模型渠道组合"
-        description="优先级、权重、倍率和暂停状态都只作用于这一条组合。"
+        description="优先级、权重和暂停状态都只作用于这一条组合。"
         width={720}
         onClose={() => setShowBindingForm(false)}
         footer={<>
@@ -403,9 +411,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
             </select>
           </label>
           {field('上游模型 ID', bindingForm.upstream_model_id, value => setBindingForm(value2 => ({ ...value2, upstream_model_id: value })))}
-          {field('倍率', bindingForm.ratio, value => setBindingForm(value2 => ({ ...value2, ratio: Number(value) })), 'number')}
-          {field('优先级', bindingForm.priority, value => setBindingForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
-          {field('权重', bindingForm.weight, value => setBindingForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
+          {field('优先级（主备顺序，小值先调用）', bindingForm.priority, value => setBindingForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
+          {field('权重（同优先级之间按比例分流）', bindingForm.weight, value => setBindingForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
         </div>
         {protocolPicker(bindingForm.protocols, values => setBindingForm(value2 => ({ ...value2, protocols: values })))}
       </Modal>
@@ -483,7 +490,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
             <TableShell footer={<span>显示 {visibleBindings.length} 个组合</span>}>
               <div className="ops-table-scroll"><table className="ops-table">
                 <thead><tr>
-                  <th>模型</th><th>渠道</th><th>上游模型</th><th>协议</th><th className="numeric">倍率</th><th className="numeric">优先级 / 权重</th><th>状态</th><th className="action-col">操作</th>
+                  <th>模型</th><th>渠道</th><th>上游模型</th><th>协议</th><th className="numeric">优先级（主备顺序）</th><th className="numeric">权重（同优先级分流）</th><th>状态</th><th className="action-col">操作</th>
                 </tr></thead>
                 <tbody>{visibleBindings.map(item => (
                   <tr key={item.id}>
@@ -491,25 +498,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
                     <td>{item.channel_name}</td>
                     <td className="ops-code">{item.upstream_model_id}</td>
                     <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
-                    <td className="numeric tabular">
-                      <input
-                        className="ops-cell-input"
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        defaultValue={ratioText(item.ratio_micro)}
-                        onBlur={async event => {
-                          const ratio = Number(event.target.value);
-                          if (ratio > 0 && ratio !== item.ratio_micro / 1_000_000) {
-                            await updateBinding(item.id, { ratio_micro: Math.round(ratio * 1_000_000) }, {
-                              title: '倍率已更新',
-                              message: `${item.model_id} 在 ${item.channel_name} 的倍率调整为 ${ratio}`
-                            });
-                          }
-                        }}
-                      />
-                    </td>
-                    <td className="numeric tabular">{item.priority} / {item.weight}</td>
+                    <td className="numeric tabular">{item.priority}</td>
+                    <td className="numeric tabular">{item.weight}</td>
                     <td>
                       <div className="ops-status-switch">
                         <StatusTag status={item.status} label={statusLabel(item.status, '启用', '已暂停')} />
@@ -522,7 +512,6 @@ export default function OpsModelsPage({ token }: { token: string }) {
                         setBindingEditForm({
                           upstream_model_id: item.upstream_model_id,
                           protocols: [...item.protocols],
-                          ratio: item.ratio_micro / 1_000_000,
                           priority: item.priority,
                           weight: item.weight,
                           status: item.status
@@ -551,7 +540,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
             <TableShell footer={<span>显示 {visibleModels.length} 个聚合模型</span>}>
               <div className="ops-table-scroll"><table className="ops-table">
                 <thead><tr>
-                  <th>模型</th><th>协议</th><th className="numeric">渠道数</th><th>输入价格 元/百万tokens</th><th>输出价格 元/百万tokens</th><th>缓存读取 元/百万tokens</th><th>抵扣系数 输入/缓存/输出</th><th>价格版本</th><th className="action-col">操作</th>
+                  <th>模型</th><th>协议</th><th className="numeric">渠道数</th><th>输入价格 元/百万tokens</th><th>输出价格 元/百万tokens</th><th>缓存读取 元/百万tokens</th><th>抵扣系数 输入/缓存/输出</th><th>价格版本</th><th>状态</th><th className="action-col">操作</th>
                 </tr></thead>
                 <tbody>{visibleModels.map(item => (
                   <tr key={item.id}>
@@ -563,6 +552,12 @@ export default function OpsModelsPage({ token }: { token: string }) {
                     <td className="tabular">{item.active_price ? `¥${priceText(item.active_price.cache_read_price_micro_yuan_per_million)}` : '—'}</td>
                     <td className="tabular">{item.active_price ? `${item.active_price.input_credit_coeff} / ${item.active_price.cached_input_credit_coeff} / ${item.active_price.output_credit_coeff}` : '—'}</td>
                     <td className="tabular">{item.active_price ? `v${item.active_price.version_no}` : '—'}</td>
+                    <td>
+                      <div className="ops-status-switch">
+                        <StatusTag status={item.status} label={item.status === 'active' ? '已上线' : '已下线'} />
+                        <Switch checked={item.status === 'active'} label={`${item.model_id} 状态`} onChange={() => { void toggleModelStatus(item); }} />
+                      </div>
+                    </td>
                     <td className="action-col">
                       <Button compact onClick={() => setEditingModel(item)}>编辑</Button>
                     </td>
@@ -586,13 +581,12 @@ export default function OpsModelsPage({ token }: { token: string }) {
         ) : (
           <div className="ops-table-scroll">
             <table className="ops-table">
-              <thead><tr><th>模型</th><th>上游模型</th><th>协议</th><th className="numeric">倍率</th><th className="numeric">优先级 / 权重</th><th>状态</th></tr></thead>
+              <thead><tr><th>模型</th><th>上游模型</th><th>协议</th><th className="numeric">优先级 / 权重</th><th>状态</th></tr></thead>
               <tbody>{viewedChannelBindings.map(item => (
                 <tr key={item.id}>
                   <td><div className="ops-stacked-cell"><strong>{item.model_id}</strong><span>{item.model_display_name}</span></div></td>
                   <td className="ops-code">{item.upstream_model_id}</td>
                   <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
-                  <td className="numeric tabular">{ratioText(item.ratio_micro)}</td>
                   <td className="numeric tabular">{item.priority} / {item.weight}</td>
                   <td><StatusTag status={item.status} label={statusLabel(item.status, '启用', '已暂停')} /></td>
                 </tr>
@@ -634,9 +628,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
             <div className="ops-detail-hero"><StatusTag status={editingBinding.status} label={statusLabel(editingBinding.status, '启用', '已暂停')} /><strong>{editingBinding.model_id}</strong><span>{editingBinding.channel_name}</span></div>
             <div className="ops-form-grid">
               {field('上游模型 ID', bindingEditForm.upstream_model_id, value => setBindingEditForm(value2 => ({ ...value2, upstream_model_id: value })))}
-              {field('倍率', bindingEditForm.ratio, value => setBindingEditForm(value2 => ({ ...value2, ratio: Number(value) })), 'number')}
-              {field('优先级', bindingEditForm.priority, value => setBindingEditForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
-              {field('权重', bindingEditForm.weight, value => setBindingEditForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
+              {field('优先级（主备顺序，小值先调用）', bindingEditForm.priority, value => setBindingEditForm(value2 => ({ ...value2, priority: Number(value) })), 'number')}
+              {field('权重（同优先级之间按比例分流）', bindingEditForm.weight, value => setBindingEditForm(value2 => ({ ...value2, weight: Number(value) })), 'number')}
             </div>
             {protocolPicker(bindingEditForm.protocols, values => setBindingEditForm(value2 => ({ ...value2, protocols: values })))}
             <label className="ops-field"><span>状态</span>
@@ -684,7 +677,7 @@ export default function OpsModelsPage({ token }: { token: string }) {
                 </table>
               </div>
             )}
-            <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>不可变价格版本</strong><p>发布时旧版本自动归档。请求会冻结价格版本和渠道倍率，用于解释历史账单。</p></div></div>
+            <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>不可变价格版本</strong><p>发布时旧版本自动归档。请求会冻结价格版本和倍率快照，用于解释历史账单。</p></div></div>
           </div>
         )}
       </Drawer>

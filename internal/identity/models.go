@@ -199,7 +199,6 @@ type UsageRequest struct {
 	ChannelID            int64          `json:"channel_id,omitempty"`
 	BindingID            int64          `json:"binding_id,omitempty"`
 	PriceVersionID       int64          `json:"price_version_id,omitempty"`
-	RatioMicro           int64          `json:"ratio_micro,omitempty"`
 	Status               string         `json:"status"`
 	UpstreamStatus       *int           `json:"upstream_status,omitempty"`
 	ErrorCode            string         `json:"error_code,omitempty"`

@@ -105,7 +105,6 @@ func createCatalogModel(store *modelcatalog.Store) gin.HandlerFunc {
 				ChannelID       int64    `json:"channel_id" binding:"required"`
 				UpstreamModelID string   `json:"upstream_model_id" binding:"required,max=160"`
 				Protocols       []string `json:"protocols" binding:"required"`
-				RatioMicro      int64    `json:"ratio_micro" binding:"omitempty,min=1"`
 				Priority        int      `json:"priority" binding:"omitempty,min=1"`
 				Weight          int      `json:"weight" binding:"omitempty,min=0,max=10000"`
 				Status          string   `json:"status" binding:"omitempty,oneof=active disabled"`
@@ -120,7 +119,7 @@ func createCatalogModel(store *modelcatalog.Store) gin.HandlerFunc {
 		for _, item := range request.Bindings {
 			input.Bindings = append(input.Bindings, modelcatalog.CreateBindingInput{
 				ChannelID: item.ChannelID, UpstreamModelID: item.UpstreamModelID, Protocols: item.Protocols,
-				RatioMicro: item.RatioMicro, Priority: item.Priority, Weight: item.Weight, Status: item.Status})
+				Priority: item.Priority, Weight: item.Weight, Status: item.Status})
 		}
 		item, err := store.CreateModel(c.Request.Context(), input)
 		if respondCatalogError(c, err, "model") {
@@ -173,7 +172,6 @@ func createCatalogBinding(store *modelcatalog.Store) gin.HandlerFunc {
 			ChannelID       int64    `json:"channel_id" binding:"required"`
 			UpstreamModelID string   `json:"upstream_model_id" binding:"required,max=160"`
 			Protocols       []string `json:"protocols" binding:"required"`
-			RatioMicro      int64    `json:"ratio_micro" binding:"omitempty,min=1"`
 			Priority        int      `json:"priority" binding:"omitempty,min=1"`
 			Weight          int      `json:"weight" binding:"omitempty,min=0,max=10000"`
 			Status          string   `json:"status" binding:"omitempty,oneof=active disabled"`
@@ -188,7 +186,7 @@ func createCatalogBinding(store *modelcatalog.Store) gin.HandlerFunc {
 		}
 		binding, err := store.CreateBinding(c.Request.Context(), item.ModelID, modelcatalog.CreateBindingInput{
 			ChannelID: request.ChannelID, UpstreamModelID: request.UpstreamModelID, Protocols: request.Protocols,
-			RatioMicro: request.RatioMicro, Priority: request.Priority, Weight: request.Weight, Status: request.Status})
+			Priority: request.Priority, Weight: request.Weight, Status: request.Status})
 		if respondCatalogError(c, err, "model channel binding") {
 			return
 		}
@@ -207,7 +205,6 @@ func updateCatalogBinding(store *modelcatalog.Store) gin.HandlerFunc {
 		request := struct {
 			UpstreamModelID *string   `json:"upstream_model_id"`
 			Protocols       *[]string `json:"protocols"`
-			RatioMicro      *int64    `json:"ratio_micro" binding:"omitempty,min=1"`
 			Priority        *int      `json:"priority" binding:"omitempty,min=1"`
 			Weight          *int      `json:"weight" binding:"omitempty,min=0,max=10000"`
 			Status          *string   `json:"status" binding:"omitempty,oneof=active disabled"`
@@ -217,12 +214,12 @@ func updateCatalogBinding(store *modelcatalog.Store) gin.HandlerFunc {
 			return
 		}
 		item, err := store.UpdateBinding(c.Request.Context(), id, modelcatalog.UpdateBindingInput{
-			UpstreamModelID: request.UpstreamModelID, Protocols: request.Protocols, RatioMicro: request.RatioMicro,
+			UpstreamModelID: request.UpstreamModelID, Protocols: request.Protocols,
 			Priority: request.Priority, Weight: request.Weight, Status: request.Status})
 		if respondCatalogError(c, err, "model channel binding") {
 			return
 		}
-		auditOperation(catalogAuditStore, current(c), "model_binding", item.ID, "update", gin.H{"ratio_micro": item.RatioMicro})
+		auditOperation(catalogAuditStore, current(c), "model_binding", item.ID, "update", gin.H{"binding_id": item.ID})
 		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }

@@ -356,7 +356,7 @@ func (s *Store) getChannel(ctx context.Context, id int64) (Channel, error) {
 func (s *Store) ListBindings(ctx context.Context, modelID int64) ([]Binding, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT b.id,b.model_id,m.name,b.channel_id,c.name,b.upstream_model_id,array_to_string(b.protocols,','),
-		       b.ratio_micro,b.priority,b.weight,b.status,b.created_at,b.updated_at
+		       b.priority,b.weight,b.status,b.created_at,b.updated_at
 		FROM model_channel_bindings b
 		JOIN models m ON m.id=b.model_id
 		JOIN channels c ON c.id=b.channel_id
@@ -370,7 +370,7 @@ func (s *Store) ListBindings(ctx context.Context, modelID int64) ([]Binding, err
 		item := Binding{}
 		protocols := ""
 		if err := rows.Scan(&item.ID, &item.ModelID, &item.ModelCode, &item.ChannelID, &item.ChannelName, &item.UpstreamModelID,
-			&protocols, &item.RatioMicro, &item.Priority, &item.Weight, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			&protocols, &item.Priority, &item.Weight, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		item.Protocols = parseProtocols(protocols)
@@ -406,10 +406,6 @@ func createBindingTx(ctx context.Context, tx *sql.Tx, modelID int64, allowed []s
 	if !ValidateProtocols(input.Protocols) || !protocolsSubset(input.Protocols, allowed) || input.UpstreamModelID == "" || input.ChannelID == 0 {
 		return 0, ErrInvalid
 	}
-	ratio := input.RatioMicro
-	if ratio == 0 {
-		ratio = 1000000
-	}
 	priority := input.Priority
 	if priority == 0 {
 		priority = 100
@@ -431,9 +427,9 @@ func createBindingTx(ctx context.Context, tx *sql.Tx, modelID int64, allowed []s
 	}
 	var id int64
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO model_channel_bindings(model_id,channel_id,upstream_model_id,protocols,ratio_micro,priority,weight,status)
-		VALUES($1,$2,$3,string_to_array($4,','),$5,$6,$7,$8) RETURNING id`,
-		modelID, input.ChannelID, input.UpstreamModelID, strings.Join(input.Protocols, ","), ratio, priority, weight, status).Scan(&id)
+		INSERT INTO model_channel_bindings(model_id,channel_id,upstream_model_id,protocols,priority,weight,status)
+		VALUES($1,$2,$3,string_to_array($4,','),$5,$6,$7) RETURNING id`,
+		modelID, input.ChannelID, input.UpstreamModelID, strings.Join(input.Protocols, ","), priority, weight, status).Scan(&id)
 	if err != nil {
 		return 0, mapError(err)
 	}
@@ -470,13 +466,6 @@ func (s *Store) UpdateBinding(ctx context.Context, id int64, input UpdateBinding
 		args = append(args, strings.Join(*input.Protocols, ","))
 		query += fmt.Sprintf(",protocols=string_to_array($%d,',')", len(args))
 	}
-	if input.RatioMicro != nil {
-		if *input.RatioMicro <= 0 {
-			return Binding{}, ErrInvalid
-		}
-		args = append(args, *input.RatioMicro)
-		query += fmt.Sprintf(",ratio_micro=$%d", len(args))
-	}
 	if input.Priority != nil {
 		args = append(args, *input.Priority)
 		query += fmt.Sprintf(",priority=$%d", len(args))
@@ -511,12 +500,12 @@ func (s *Store) getBinding(ctx context.Context, id int64) (Binding, error) {
 	protocols := ""
 	err := s.db.QueryRowContext(ctx, `
 		SELECT b.id,b.model_id,m.name,b.channel_id,c.name,b.upstream_model_id,array_to_string(b.protocols,','),
-		       b.ratio_micro,b.priority,b.weight,b.status,b.created_at,b.updated_at
+		       b.priority,b.weight,b.status,b.created_at,b.updated_at
 		FROM model_channel_bindings b
 		JOIN models m ON m.id=b.model_id
 		JOIN channels c ON c.id=b.channel_id WHERE b.id=$1`, id).
 		Scan(&item.ID, &item.ModelID, &item.ModelCode, &item.ChannelID, &item.ChannelName, &item.UpstreamModelID,
-			&protocols, &item.RatioMicro, &item.Priority, &item.Weight, &item.Status, &item.CreatedAt, &item.UpdatedAt)
+			&protocols, &item.Priority, &item.Weight, &item.Status, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Binding{}, ErrNotFound
 	}

@@ -26,7 +26,6 @@ type RouteDecision struct {
 	BaseURL        string         `json:"base_url"`
 	APIKey         string         `json:"-"`
 	UpstreamModel  string         `json:"upstream_model"`
-	RatioMicro     int64          `json:"ratio_micro"`
 	PriceVersionID int64          `json:"price_version_id,omitempty"`
 	Region         string         `json:"region"`
 	Compliance     string         `json:"compliance_region"`

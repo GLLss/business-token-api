@@ -55,7 +55,6 @@ type Binding struct {
 	ChannelName     string    `json:"channel_name,omitempty"`
 	UpstreamModelID string    `json:"upstream_model_id"`
 	Protocols       []string  `json:"protocols"`
-	RatioMicro      int64     `json:"ratio_micro"`
 	Priority        int       `json:"priority"`
 	Weight          int       `json:"weight"`
 	Status          string    `json:"status"`
@@ -98,7 +97,6 @@ type CreateBindingInput struct {
 	ChannelID       int64
 	UpstreamModelID string
 	Protocols       []string
-	RatioMicro      int64
 	Priority        int
 	Weight          int
 	Status          string
@@ -107,7 +105,6 @@ type CreateBindingInput struct {
 type UpdateBindingInput struct {
 	UpstreamModelID *string
 	Protocols       *[]string
-	RatioMicro      *int64
 	Priority        *int
 	Weight          *int
 	Status          *string

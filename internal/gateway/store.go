@@ -128,7 +128,7 @@ func (s *DBStore) Route(ctx context.Context, gateway identity.GatewayContext, mo
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT b.id,b.channel_id,c.name,c.base_url,c.api_key,c.api_key_encoding,
-		       b.upstream_model_id,array_to_string(b.protocols,','),b.ratio_micro,b.priority,b.weight,c.region,
+		       b.upstream_model_id,array_to_string(b.protocols,','),b.priority,b.weight,c.region,
 		       p.id
 		FROM model_channel_bindings b
 		JOIN channels c ON c.id=b.channel_id AND c.status='active'
@@ -140,7 +140,7 @@ func (s *DBStore) Route(ctx context.Context, gateway identity.GatewayContext, mo
 	}
 	defer rows.Close()
 	type candidate struct {
-		bindingID, channelID, ratio, priority, priceVersionID                               int64
+		bindingID, channelID, priority, priceVersionID                                      int64
 		channelName, baseURL, encodedKey, encoding, upstreamModel, protocols, channelRegion string
 		weight                                                                              int
 	}
@@ -148,7 +148,7 @@ func (s *DBStore) Route(ctx context.Context, gateway identity.GatewayContext, mo
 	for rows.Next() {
 		var item candidate
 		if err := rows.Scan(&item.bindingID, &item.channelID, &item.channelName, &item.baseURL, &item.encodedKey, &item.encoding,
-			&item.upstreamModel, &item.protocols, &item.ratio, &item.priority, &item.weight, &item.channelRegion,
+			&item.upstreamModel, &item.protocols, &item.priority, &item.weight, &item.channelRegion,
 			&item.priceVersionID); err != nil {
 			return RouteDecision{}, err
 		}
@@ -171,13 +171,13 @@ func (s *DBStore) Route(ctx context.Context, gateway identity.GatewayContext, mo
 	decision := RouteDecision{
 		BindingID: selected.bindingID, Protocol: protocol, ChannelID: selected.channelID,
 		ChannelName: selected.channelName, BaseURL: selected.baseURL, APIKey: apiKey,
-		UpstreamModel: selected.upstreamModel, RatioMicro: selected.ratio,
+		UpstreamModel:  selected.upstreamModel,
 		PriceVersionID: selected.priceVersionID, Region: selected.channelRegion,
 		Compliance: selected.channelRegion, Weight: selected.weight, Priority: int(selected.priority),
 		Snapshot: map[string]any{
 			"strategy": "protocol_binding_routing", "requested_model": model.Name, "upstream_model": selected.upstreamModel,
 			"protocol": protocol, "binding_id": selected.bindingID, "channel_id": selected.channelID,
-			"ratio_micro": selected.ratio, "priority": selected.priority, "weight": selected.weight,
+			"priority": selected.priority, "weight": selected.weight,
 			"price_version_id": selected.priceVersionID,
 		},
 	}
@@ -235,8 +235,8 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 		"billing_unit": request.BillingUnit, "cost_cny_micro": request.CostCNYMicro, "cost_credits_micro": request.CostCreditsMicro,
 		"price_version": request.PriceVersion, "ratio_version": request.RatioVersion, "trace_id": request.TraceID,
 		"protocol": request.Protocol, "binding_id": request.BindingID, "channel_id": request.ChannelID,
-		"price_version_id": request.PriceVersionID, "ratio_micro": request.RatioMicro,
-		"billing_phase": "usage.completed",
+		"price_version_id": request.PriceVersionID,
+		"billing_phase":    "usage.completed",
 	}
 	payload, _ := json.Marshal(payloadMap)
 	topic := "gateway.request.usage"
@@ -268,15 +268,15 @@ func (s *DBStore) RecordUsage(ctx context.Context, request identity.UsageRequest
 		INSERT INTO usage_requests(request_id,idempotency_key,trace_id,org_id,seat_id,user_id,api_key_id,project_id,
 			model_id,model,upstream_model,route_snapshot,protocol,channel_id,binding_id,status,upstream_status,error_code,error,input_tokens,output_tokens,
 			cache_write_tokens,cached_tokens,tool_tokens,total_tokens,base_micro_credits,final_micro_credits,billing_unit,cost_cny_micro,cost_credits_micro,price_version,ratio_version,
-			price_version_id,ratio_micro,price_snapshot,ratio_snapshot,billing_status,latency_ms,stream,first_token_latency_ms,upstream_disconnected)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)`,
+			price_version_id,price_snapshot,ratio_snapshot,billing_status,latency_ms,stream,first_token_latency_ms,upstream_disconnected)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)`,
 		request.RequestID, request.IDempotencyKey, request.TraceID, request.OrgID, nullInt64(request.SeatID), request.UserID,
 		request.APIKeyID, request.ProjectID, modelID, request.Model, request.UpstreamModel, routeRaw,
 		defaultProtocol(request.Protocol), nullInt64ID(request.ChannelID), nullInt64ID(request.BindingID), request.Status,
 		request.UpstreamStatus, request.ErrorCode, request.Error, request.InputTokens, request.OutputTokens,
 		request.CacheWriteTokens, request.CachedTokens, request.ToolTokens, request.TotalTokens, request.BaseMicroCredits, request.FinalMicroCredits,
 		request.BillingUnit, request.CostCNYMicro, request.CostCreditsMicro,
-		request.PriceVersion, request.RatioVersion, nullInt64ID(request.PriceVersionID), nullRatio(request.RatioMicro), priceRaw, ratioRaw, request.BillingStatus, request.LatencyMS,
+		request.PriceVersion, request.RatioVersion, nullInt64ID(request.PriceVersionID), priceRaw, ratioRaw, request.BillingStatus, request.LatencyMS,
 		request.Stream, request.FirstTokenLatencyMS, request.UpstreamDisconnected); err != nil {
 		return OutboxEvent{}, err
 	}

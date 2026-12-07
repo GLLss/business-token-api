@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -336,7 +335,7 @@ func (s *Service) RelayChat(ctx context.Context, apiKey, clientIP string, reques
 	latency := int(time.Since(start).Milliseconds())
 	usageRequest := identity.UsageRequest{RequestID: requestID, IDempotencyKey: idempotencyKey, TraceID: traceID, OrgID: gatewayCtx.APIKey.OrgID,
 		SeatID: seatPointer(gatewayCtx.Seat), UserID: gatewayCtx.User.ID, APIKeyID: gatewayCtx.APIKey.ID, ProjectID: gatewayCtx.APIKey.ProjectID,
-		ModelID: model.ID, Model: model.Name, UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol, ChannelID: decision.ChannelID, BindingID: decision.BindingID, RatioMicro: decision.RatioMicro, PriceVersionID: decision.PriceVersionID, LatencyMS: latency}
+		ModelID: model.ID, Model: model.Name, UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol, ChannelID: decision.ChannelID, BindingID: decision.BindingID, PriceVersionID: decision.PriceVersionID, LatencyMS: latency}
 	s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
 	if err != nil {
 		status := "error"
@@ -454,7 +453,7 @@ func (s *Service) RelayStream(ctx context.Context, apiKey, clientIP string, requ
 	response, err := adapter.Call(TraceContext(ctx, traceID), decision.UpstreamModel, request)
 	usageRequest := identity.UsageRequest{RequestID: requestID, IDempotencyKey: idempotencyKey, TraceID: traceID, OrgID: gatewayCtx.APIKey.OrgID,
 		SeatID: seatPointer(gatewayCtx.Seat), UserID: gatewayCtx.User.ID, APIKeyID: gatewayCtx.APIKey.ID, ProjectID: gatewayCtx.APIKey.ProjectID,
-		ModelID: model.ID, Model: model.Name, UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol, ChannelID: decision.ChannelID, BindingID: decision.BindingID, RatioMicro: decision.RatioMicro, PriceVersionID: decision.PriceVersionID, Stream: true}
+		ModelID: model.ID, Model: model.Name, UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol, ChannelID: decision.ChannelID, BindingID: decision.BindingID, PriceVersionID: decision.PriceVersionID, Stream: true}
 	if err != nil {
 		s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
 		status := "error"
@@ -661,9 +660,6 @@ func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayCont
 		if loaded, err := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), model, planSelector, seatSelector, resolution.Scene); err == nil {
 			ratios = loaded
 		}
-		if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroUnit {
-			ratios = append(ratios, pricing.Ratio{Version: fmt.Sprintf("binding:%d:v%d", decision.BindingID, decision.RatioMicro), Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
-		}
 	}
 	tools := usage.MCPTools
 	toolCoeffs, _ := s.prices.ToolCoeffs(ctx, toolNames(tools))
@@ -751,9 +747,6 @@ func (s *Service) estimateCost(ctx context.Context, gatewayCtx identity.GatewayC
 	}
 	resolution := s.sceneResolution(ctx, gatewayCtx)
 	ratios, _ := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), request.Model, billingMode(gatewayCtx), "none", resolution.Scene)
-	if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroUnit {
-		ratios = append(ratios, pricing.Ratio{Version: "binding-estimate", Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
-	}
 	usage := TokenEstimate{InputTokens: estimatedTokens / 2, OutputTokens: maxTokens(request)}
 	if usage.InputTokens < usage.OutputTokens {
 		usage.InputTokens = usage.OutputTokens
@@ -959,7 +952,7 @@ func (s *Service) RelayAnthropic(ctx context.Context, apiKey, clientIP string, r
 		OrgID: gatewayCtx.APIKey.OrgID, SeatID: seatPointer(gatewayCtx.Seat), UserID: gatewayCtx.User.ID,
 		APIKeyID: gatewayCtx.APIKey.ID, ProjectID: gatewayCtx.APIKey.ProjectID, ModelID: model.ID, Model: model.Name,
 		UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol,
-		ChannelID: decision.ChannelID, BindingID: decision.BindingID, RatioMicro: decision.RatioMicro,
+		ChannelID: decision.ChannelID, BindingID: decision.BindingID,
 		PriceVersionID: decision.PriceVersionID, LatencyMS: latency}
 	s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
 	if err != nil {
@@ -1021,7 +1014,7 @@ func (s *Service) RelayAnthropicStream(ctx context.Context, apiKey, clientIP str
 		OrgID: gatewayCtx.APIKey.OrgID, SeatID: seatPointer(gatewayCtx.Seat), UserID: gatewayCtx.User.ID,
 		APIKeyID: gatewayCtx.APIKey.ID, ProjectID: gatewayCtx.APIKey.ProjectID, ModelID: model.ID, Model: model.Name,
 		UpstreamModel: decision.UpstreamModel, RouteSnapshot: decision.Snapshot, Protocol: decision.Protocol,
-		ChannelID: decision.ChannelID, BindingID: decision.BindingID, RatioMicro: decision.RatioMicro,
+		ChannelID: decision.ChannelID, BindingID: decision.BindingID,
 		PriceVersionID: decision.PriceVersionID, Stream: true}
 	if err != nil {
 		s.releaseConcurrency(ctx, owner, seatPointer(gatewayCtx.Seat), gatewayCtx.APIKey.ID)
