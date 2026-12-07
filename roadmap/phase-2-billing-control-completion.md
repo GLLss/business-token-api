@@ -265,6 +265,15 @@ CREATE TABLE ratio_schedule_calendars (
 - 节假日数据来源（手工维护 vs 导入法定节假日 API）——首期手工+批量导入即可。
 - 是否需要"次日预扣与实际扣减时刻不一致"（长请求跨过 18:00）——**决策：按请求进入时刻冻结倍率**，快照记录，不按结束时刻重算（与价格快照原则一致）。
 
+### 完成记录
+
+- **状态**：已完成（2026-12-07，M2 第 2 次实施）。
+- **实现**：迁移 `0017_ratio_schedules`（ratio_schedules / holiday_calendars / holiday_dates / ratio_schedule_calendars 四表）；`pricing.ResolveScene` 引擎（组织时区、周几、时段、跨午夜、节假日、调休 working_day、org 覆盖 global、priority 排序）；`PriceStore` 接口扩展并在 relay 的 `calculate()` 与 `estimateCredits()` 接入（预扣与最终计费使用同一请求时刻）；账单快照新增 `scene` / `scene_timezone` / `scene_schedule_id`；运营 API 七个（ratio-schedules 列表/创建/编辑/启停 + holiday-calendars 列表/创建/日期批量导入/删除）；前端 OpsRatios 增加三个 tab（倍率版本 / 峰谷时段 / 节假日日历），含规则表单、周几多选、日历绑定、批量导入文本框。
+- **验证证据**：
+  - `TestResolveSceneWeekdayWindowAndWeekend` / `TestResolveSceneOvernightWindowAndTimezone` / `TestResolveSceneHolidayAndMakeupWorkingDay` / `TestResolveSceneOrganizationOverridesGlobal`（真实 PostgreSQL）：工作日窗口、周末回落、跨午夜 22:00–06:00、同一时刻 UTC/Shanghai 一致、节假日优先、调休恢复工作日、组织规则覆盖全局，全部通过。
+  - HTTP 冒烟：创建 scene scope 倍率 1.2（审批→发布）→ 创建工作日峰谷规则 → 引擎解析 2027-06-16（周三）10:00 命中 `peak` 且 `Ratios()` 返回 1.2 倍率 → 周六回落 `chat`；冒烟数据已清理。
+  - 迁移 `up → down → up` 通过；`make test`、`go vet ./...`、`npm run build`、`tsc --noEmit` 全部通过。
+
 ---
 
 ## 4. M3：套餐模型重构与运营管理

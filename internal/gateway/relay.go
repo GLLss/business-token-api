@@ -116,6 +116,7 @@ type Limiter interface {
 type PriceStore interface {
 	Price(ctx context.Context, model string, priceVersionID int64) (pricing.Price, error)
 	Ratios(ctx context.Context, orgID int64, model, planSelector, seatSelector, scene string) ([]pricing.Ratio, error)
+	ResolveScene(ctx context.Context, orgID int64, at time.Time) (pricing.SceneResolution, error)
 }
 
 type Metrics struct {
@@ -627,7 +628,8 @@ func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayCont
 	if gatewayCtx.Seat != nil {
 		seatSelector = gatewayCtx.Seat.SeatType
 	}
-	ratios, err := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), model, planSelector, seatSelector, "chat")
+	resolution := s.sceneResolution(ctx, gatewayCtx)
+	ratios, err := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), model, planSelector, seatSelector, resolution.Scene)
 	if err != nil {
 		ratios = nil
 	}
@@ -642,6 +644,11 @@ func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayCont
 	requestPrice := price
 	requestPrice.Version = pricing.Version(price, ratios)
 	snapshot := pricing.Snapshot(requestPrice, ratios)
+	snapshot["scene"] = resolution.Scene
+	snapshot["scene_timezone"] = resolution.Timezone
+	if resolution.ScheduleID > 0 {
+		snapshot["scene_schedule_id"] = resolution.ScheduleID
+	}
 	return base, final, requestPrice.Version, pricing.RatioVersion(ratios), snapshot
 }
 
@@ -665,6 +672,14 @@ func (s *Service) ensureReservation(ctx context.Context, gatewayCtx identity.Gat
 	return nil
 }
 
+func (s *Service) sceneResolution(ctx context.Context, gatewayCtx identity.GatewayContext) pricing.SceneResolution {
+	resolution, err := s.prices.ResolveScene(ctx, orgIDValue(gatewayCtx), time.Now())
+	if err != nil || resolution.Scene == "" {
+		return pricing.SceneResolution{Scene: "chat"}
+	}
+	return resolution
+}
+
 func (s *Service) releaseConcurrency(ctx context.Context, owner ratelimit.Scope, seatID *int64, apiKeyID int64) {
 	if s.limiter != nil {
 		s.limiter.ReleaseConcurrency(ctx, owner, seatID, apiKeyID)
@@ -679,7 +694,8 @@ func (s *Service) estimateCredits(ctx context.Context, gatewayCtx identity.Gatew
 	if err != nil {
 		return int64(estimatedTokens) * 1000000
 	}
-	ratios, _ := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), request.Model, billingMode(gatewayCtx), "none", "chat")
+	resolution := s.sceneResolution(ctx, gatewayCtx)
+	ratios, _ := s.prices.Ratios(ctx, orgIDValue(gatewayCtx), request.Model, billingMode(gatewayCtx), "none", resolution.Scene)
 	if decision.RatioMicro > 0 && decision.RatioMicro != pricing.MicroCredit {
 		ratios = append(ratios, pricing.Ratio{Version: "binding-estimate", Scope: "channel_binding", Selector: strconv.FormatInt(decision.BindingID, 10), RatioMicro: decision.RatioMicro})
 	}

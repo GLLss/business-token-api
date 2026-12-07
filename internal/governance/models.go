@@ -268,3 +268,40 @@ type RatioVersion struct {
 	ApprovedByName string     `json:"approved_by_name"`
 	CreatedAt      time.Time  `json:"created_at"`
 }
+
+type RatioSchedule struct {
+	ID            int64      `json:"id"`
+	Name          string     `json:"name"`
+	ScopeType     string     `json:"scope_type"`
+	OrgID         *int64     `json:"org_id,omitempty"`
+	OrgName       string     `json:"org_name"`
+	Scene         string     `json:"scene"`
+	Timezone      string     `json:"timezone"`
+	DaysOfWeek    []int      `json:"days_of_week"`
+	StartTime     string     `json:"start_time"`
+	EndTime       string     `json:"end_time"`
+	Priority      int64      `json:"priority"`
+	Status        string     `json:"status"`
+	CalendarIDs   []int64    `json:"calendar_ids"`
+	CalendarNames []string   `json:"calendar_names"`
+	EffectiveAt   time.Time  `json:"effective_at"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type HolidayCalendar struct {
+	ID        int64     `json:"id"`
+	Code      string    `json:"code"`
+	Name      string    `json:"name"`
+	Timezone  string    `json:"timezone"`
+	Status    string    `json:"status"`
+	DateCount int64     `json:"date_count"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type HolidayDate struct {
+	CalendarID int64  `json:"calendar_id"`
+	Date       string `json:"date"`
+	DayType    string `json:"day_type"`
+	Name       string `json:"name"`
+}

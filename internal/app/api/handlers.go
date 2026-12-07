@@ -190,6 +190,9 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/customers/:id", customerDetail(governanceStore))
 	ops.GET("/plans", planCatalog(governanceStore))
 	ops.GET("/ratio-versions", ratioVersions(governanceStore))
+	ops.GET("/ratio-schedules", ratioScheduleList(governanceStore))
+	ops.GET("/holiday-calendars", holidayCalendarList(governanceStore))
+	ops.GET("/holiday-calendars/:id/dates", holidayDateList(governanceStore))
 	ops.GET("/price-versions", priceVersions(governanceStore))
 	ops.GET("/channels", channels(governanceStore))
 	ops.GET("/routing-rules", routingRules(governanceStore))
@@ -200,6 +203,12 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/metrics", operationsMetrics(governanceStore))
 
 	ops.POST("/ratio-versions", requirePermission("operations:price:submit"), createRatioVersion(governanceStore, store))
+	ops.POST("/ratio-schedules", requirePermission("operations:price:submit"), createRatioSchedule(governanceStore, store))
+	ops.PATCH("/ratio-schedules/:id", requirePermission("operations:price:submit"), updateRatioSchedule(governanceStore, store))
+	ops.POST("/ratio-schedules/:id/status", requirePermission("operations:price:publish"), setRatioScheduleStatus(governanceStore, store))
+	ops.POST("/holiday-calendars", requirePermission("operations:price:submit"), createHolidayCalendar(governanceStore, store))
+	ops.POST("/holiday-calendars/:id/dates", requirePermission("operations:price:submit"), importHolidayDates(governanceStore, store))
+	ops.DELETE("/holiday-calendars/:id/dates/:date", requirePermission("operations:price:submit"), deleteHolidayDate(governanceStore, store))
 	ops.POST("/ratio-versions/:id/approve", requirePermission("operations:price:approve"), approveRatioVersion(governanceStore, store))
 	ops.POST("/ratio-versions/:id/publish", requirePermission("operations:price:publish"), publishRatioVersion(governanceStore, store))
 	ops.POST("/ratio-versions/:id/disable", requirePermission("operations:price:publish"), disableRatioVersion(governanceStore, store))
@@ -1921,5 +1930,249 @@ func rollbackRatioVersion(store *governance.Store, auditStore *identity.Store) g
 		}
 		auditOperation(auditStore, session, "ratio_version", item.ID, "rollback", map[string]any{"version": item.Version})
 		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func ratioScheduleList(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		items, err := store.ListRatioSchedules(c.Request.Context())
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load ratio schedules failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func parseRatioScheduleRequest(c *gin.Context) (governance.RatioScheduleInput, bool) {
+	request := struct {
+		Name        string  `json:"name" binding:"required,max=128"`
+		ScopeType   string  `json:"scope_type" binding:"required,oneof=global org"`
+		OrgID       int64   `json:"org_id" binding:"omitempty,min=1"`
+		Scene       string  `json:"scene" binding:"required,max=64"`
+		Timezone    string  `json:"timezone" binding:"required,max=64"`
+		DaysOfWeek  []int   `json:"days_of_week" binding:"required,min=1,max=7,dive,min=0,max=6"`
+		StartTime   string  `json:"start_time" binding:"required"`
+		EndTime     string  `json:"end_time" binding:"required"`
+		Priority    int64   `json:"priority" binding:"required,min=1"`
+		CalendarIDs []int64 `json:"calendar_ids" binding:"omitempty,dive,min=1"`
+	}{}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		errorResponse(c, http.StatusBadRequest, "invalid ratio schedule request")
+		return governance.RatioScheduleInput{}, false
+	}
+	if _, err := time.LoadLocation(request.Timezone); err != nil {
+		errorResponse(c, http.StatusBadRequest, "invalid timezone")
+		return governance.RatioScheduleInput{}, false
+	}
+	for _, value := range request.StartTime + request.EndTime {
+		if !(value >= '0' && value <= '9' || value == ':') {
+			errorResponse(c, http.StatusBadRequest, "invalid time format")
+			return governance.RatioScheduleInput{}, false
+		}
+	}
+	var orgID *int64
+	if request.ScopeType == "org" {
+		if request.OrgID == 0 {
+			errorResponse(c, http.StatusBadRequest, "org schedule requires organization id")
+			return governance.RatioScheduleInput{}, false
+		}
+		orgID = &request.OrgID
+	} else if request.OrgID != 0 {
+		errorResponse(c, http.StatusBadRequest, "organization id is only valid for org scope")
+		return governance.RatioScheduleInput{}, false
+	}
+	return governance.RatioScheduleInput{
+		Name: request.Name, ScopeType: request.ScopeType, OrgID: orgID, Scene: request.Scene,
+		Timezone: request.Timezone, DaysOfWeek: request.DaysOfWeek, StartTime: request.StartTime,
+		EndTime: request.EndTime, Priority: request.Priority, CalendarIDs: request.CalendarIDs,
+	}, true
+}
+
+func createRatioSchedule(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		input, ok := parseRatioScheduleRequest(c)
+		if !ok {
+			return
+		}
+		session := current(c)
+		item, err := store.CreateRatioSchedule(c.Request.Context(), input)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "create ratio schedule failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_schedule", item.ID, "create", map[string]any{
+			"name": item.Name, "scene": item.Scene, "timezone": item.Timezone, "calendar_ids": item.CalendarIDs,
+		})
+		c.JSON(http.StatusCreated, gin.H{"item": item})
+	}
+}
+
+func updateRatioSchedule(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio schedule id")
+			return
+		}
+		input, ok := parseRatioScheduleRequest(c)
+		if !ok {
+			return
+		}
+		session := current(c)
+		item, err := store.UpdateRatioSchedule(c.Request.Context(), id, input)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusNotFound, "ratio schedule not found")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "update ratio schedule failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_schedule", item.ID, "update", map[string]any{
+			"name": item.Name, "scene": item.Scene, "timezone": item.Timezone, "calendar_ids": item.CalendarIDs,
+		})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func setRatioScheduleStatus(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio schedule id")
+			return
+		}
+		request := struct {
+			Status string `json:"status" binding:"required,oneof=active disabled"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid ratio schedule status")
+			return
+		}
+		session := current(c)
+		item, err := store.SetRatioScheduleStatus(c.Request.Context(), id, request.Status)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusNotFound, "ratio schedule not found")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "update ratio schedule status failed")
+			return
+		}
+		auditOperation(auditStore, session, "ratio_schedule", item.ID, "update_status", map[string]any{"status": item.Status})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func holidayCalendarList(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		items, err := store.ListHolidayCalendars(c.Request.Context())
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load holiday calendars failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func createHolidayCalendar(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := struct {
+			Code     string `json:"code" binding:"required,max=64"`
+			Name     string `json:"name" binding:"required,max=128"`
+			Timezone string `json:"timezone" binding:"required,max=64"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday calendar request")
+			return
+		}
+		if _, err := time.LoadLocation(request.Timezone); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		session := current(c)
+		item, err := store.CreateHolidayCalendar(c.Request.Context(), request.Code, request.Name, request.Timezone)
+		if err != nil {
+			errorResponse(c, http.StatusConflict, "holiday calendar already exists")
+			return
+		}
+		auditOperation(auditStore, session, "holiday_calendar", item.ID, "create", map[string]any{"code": item.Code})
+		c.JSON(http.StatusCreated, gin.H{"item": item})
+	}
+}
+
+func holidayDateList(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday calendar id")
+			return
+		}
+		items, err := store.ListHolidayDates(c.Request.Context(), id)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load holiday dates failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func importHolidayDates(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday calendar id")
+			return
+		}
+		request := struct {
+			Dates []struct {
+				Date    string `json:"date" binding:"required,datetime=2006-01-02"`
+				DayType string `json:"day_type" binding:"required,oneof=holiday working_day"`
+				Name    string `json:"name" binding:"omitempty,max=128"`
+			} `json:"dates" binding:"required,min=1,max=2000,dive"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday dates request")
+			return
+		}
+		dates := make([]governance.HolidayDate, len(request.Dates))
+		for index, item := range request.Dates {
+			dates[index] = governance.HolidayDate{CalendarID: id, Date: item.Date, DayType: item.DayType, Name: item.Name}
+		}
+		session := current(c)
+		count, err := store.ImportHolidayDates(c.Request.Context(), id, dates)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "import holiday dates failed")
+			return
+		}
+		auditOperation(auditStore, session, "holiday_calendar", id, "import_dates", map[string]any{"count": count})
+		c.JSON(http.StatusOK, gin.H{"imported": count})
+	}
+}
+
+func deleteHolidayDate(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday calendar id")
+			return
+		}
+		date := c.Param("date")
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid holiday date")
+			return
+		}
+		session := current(c)
+		if err := store.DeleteHolidayDate(c.Request.Context(), id, date); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusNotFound, "holiday date not found")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "delete holiday date failed")
+			return
+		}
+		auditOperation(auditStore, session, "holiday_calendar", id, "delete_date", map[string]any{"date": date})
+		c.JSON(http.StatusOK, gin.H{"deleted": date})
 	}
 }

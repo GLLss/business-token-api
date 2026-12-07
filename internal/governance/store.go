@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1107,4 +1108,268 @@ func (s *Store) RollbackRatioVersion(ctx context.Context, versionID int64) (Rati
 		return RatioVersion{}, err
 	}
 	return s.GetRatioVersion(ctx, versionID)
+}
+
+const ratioScheduleColumns = `r.id,r.name,r.scope_type,r.org_id,COALESCE(o.name,''),r.scene,r.timezone,
+	array_to_string(r.days_of_week,','),r.start_time::text,r.end_time::text,r.priority,r.status,
+	COALESCE(array_to_string(array_agg(rsc.calendar_id) FILTER (WHERE rsc.calendar_id IS NOT NULL),','),''),
+	COALESCE(array_to_string(array_agg(hc.name) FILTER (WHERE hc.name IS NOT NULL),'\u0001'),''),
+	r.effective_at,r.expires_at,r.created_at`
+
+func scanRatioSchedule(scanner interface{ Scan(...any) error }) (RatioSchedule, error) {
+	item := RatioSchedule{DaysOfWeek: []int{}, CalendarIDs: []int64{}, CalendarNames: []string{}}
+	var orgID sql.NullInt64
+	var daysText, calendarIDsText, calendarNamesText string
+	var expiresAt sql.NullTime
+	if err := scanner.Scan(&item.ID, &item.Name, &item.ScopeType, &orgID, &item.OrgName, &item.Scene, &item.Timezone,
+		&daysText, &item.StartTime, &item.EndTime, &item.Priority, &item.Status,
+		&calendarIDsText, &calendarNamesText, &item.EffectiveAt, &expiresAt, &item.CreatedAt); err != nil {
+		return item, err
+	}
+	if orgID.Valid {
+		value := orgID.Int64
+		item.OrgID = &value
+	}
+	if expiresAt.Valid {
+		value := expiresAt.Time
+		item.ExpiresAt = &value
+	}
+	for _, value := range strings.Split(daysText, ",") {
+		day, err := strconv.Atoi(value)
+		if err != nil {
+			continue
+		}
+		item.DaysOfWeek = append(item.DaysOfWeek, day)
+	}
+	if calendarIDsText != "" {
+		for _, value := range strings.Split(calendarIDsText, ",") {
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				continue
+			}
+			item.CalendarIDs = append(item.CalendarIDs, id)
+		}
+	}
+	for _, value := range strings.Split(calendarNamesText, "\u0001") {
+		if value != "" {
+			item.CalendarNames = append(item.CalendarNames, value)
+		}
+	}
+	return item, nil
+}
+
+func (s *Store) ListRatioSchedules(ctx context.Context) ([]RatioSchedule, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+ratioScheduleColumns+`
+		FROM ratio_schedules r
+		LEFT JOIN organizations o ON o.id=r.org_id
+		LEFT JOIN ratio_schedule_calendars rsc ON rsc.schedule_id=r.id
+		LEFT JOIN holiday_calendars hc ON hc.id=rsc.calendar_id
+		GROUP BY r.id,o.name
+		ORDER BY r.priority ASC,r.id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RatioSchedule{}
+	for rows.Next() {
+		item, err := scanRatioSchedule(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+type RatioScheduleInput struct {
+	Name        string
+	ScopeType   string
+	OrgID       *int64
+	Scene       string
+	Timezone    string
+	DaysOfWeek  []int
+	StartTime   string
+	EndTime     string
+	Priority    int64
+	CalendarIDs []int64
+}
+
+func (s *Store) CreateRatioSchedule(ctx context.Context, input RatioScheduleInput) (RatioSchedule, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RatioSchedule{}, err
+	}
+	defer tx.Rollback()
+	var id int64
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO ratio_schedules(name,scope_type,org_id,scene,timezone,days_of_week,start_time,end_time,priority)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		input.Name, input.ScopeType, input.OrgID, input.Scene, input.Timezone,
+		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority).Scan(&id); err != nil {
+		return RatioSchedule{}, err
+	}
+	if err := bindScheduleCalendars(ctx, tx, id, input.CalendarIDs); err != nil {
+		return RatioSchedule{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RatioSchedule{}, err
+	}
+	return s.getRatioSchedule(ctx, id)
+}
+
+func (s *Store) UpdateRatioSchedule(ctx context.Context, id int64, input RatioScheduleInput) (RatioSchedule, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RatioSchedule{}, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE ratio_schedules SET name=$2,scope_type=$3,org_id=$4,scene=$5,timezone=$6,
+			days_of_week=$7,start_time=$8,end_time=$9,priority=$10
+		WHERE id=$1`,
+		id, input.Name, input.ScopeType, input.OrgID, input.Scene, input.Timezone,
+		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority)
+	if err != nil {
+		return RatioSchedule{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return RatioSchedule{}, sql.ErrNoRows
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM ratio_schedule_calendars WHERE schedule_id=$1`, id); err != nil {
+		return RatioSchedule{}, err
+	}
+	if err := bindScheduleCalendars(ctx, tx, id, input.CalendarIDs); err != nil {
+		return RatioSchedule{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RatioSchedule{}, err
+	}
+	return s.getRatioSchedule(ctx, id)
+}
+
+func (s *Store) SetRatioScheduleStatus(ctx context.Context, id int64, status string) (RatioSchedule, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE ratio_schedules SET status=$2 WHERE id=$1 AND status<>$2`, id, status)
+	if err != nil {
+		return RatioSchedule{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return RatioSchedule{}, sql.ErrNoRows
+	}
+	return s.getRatioSchedule(ctx, id)
+}
+
+func (s *Store) getRatioSchedule(ctx context.Context, id int64) (RatioSchedule, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+ratioScheduleColumns+`
+		FROM ratio_schedules r
+		LEFT JOIN organizations o ON o.id=r.org_id
+		LEFT JOIN ratio_schedule_calendars rsc ON rsc.schedule_id=r.id
+		LEFT JOIN holiday_calendars hc ON hc.id=rsc.calendar_id
+		WHERE r.id=$1
+		GROUP BY r.id,o.name`, id)
+	return scanRatioSchedule(row)
+}
+
+func bindScheduleCalendars(ctx context.Context, tx *sql.Tx, scheduleID int64, calendarIDs []int64) error {
+	for _, calendarID := range calendarIDs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO ratio_schedule_calendars(schedule_id,calendar_id) VALUES($1,$2)
+			ON CONFLICT DO NOTHING`, scheduleID, calendarID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func intSliceToSmallintArray(values []int) string {
+	parts := make([]string, len(values))
+	for index, value := range values {
+		parts[index] = strconv.Itoa(value)
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+func (s *Store) ListHolidayCalendars(ctx context.Context) ([]HolidayCalendar, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.id,c.code,c.name,c.timezone,c.status,COUNT(d.id),c.created_at
+		FROM holiday_calendars c LEFT JOIN holiday_dates d ON d.calendar_id=c.id
+		GROUP BY c.id ORDER BY c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HolidayCalendar{}
+	for rows.Next() {
+		item := HolidayCalendar{}
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Timezone, &item.Status, &item.DateCount, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateHolidayCalendar(ctx context.Context, code, name, timezone string) (HolidayCalendar, error) {
+	item := HolidayCalendar{}
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO holiday_calendars(code,name,timezone) VALUES($1,$2,$3)
+		RETURNING id,code,name,timezone,status,0,created_at`, code, name, timezone).
+		Scan(&item.ID, &item.Code, &item.Name, &item.Timezone, &item.Status, &item.DateCount, &item.CreatedAt)
+	return item, err
+}
+
+func (s *Store) ListHolidayDates(ctx context.Context, calendarID int64) ([]HolidayDate, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT calendar_id,date::text,day_type,name FROM holiday_dates
+		WHERE calendar_id=$1 ORDER BY date`, calendarID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HolidayDate{}
+	for rows.Next() {
+		item := HolidayDate{}
+		if err := rows.Scan(&item.CalendarID, &item.Date, &item.DayType, &item.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ImportHolidayDates(ctx context.Context, calendarID int64, dates []HolidayDate) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	inserted := 0
+	for _, item := range dates {
+		result, err := tx.ExecContext(ctx, `
+			INSERT INTO holiday_dates(calendar_id,date,day_type,name) VALUES($1,$2,$3,$4)
+			ON CONFLICT (calendar_id,date) DO UPDATE SET day_type=EXCLUDED.day_type,name=EXCLUDED.name`,
+			calendarID, item.Date, item.DayType, item.Name)
+		if err != nil {
+			return 0, err
+		}
+		if affected, _ := result.RowsAffected(); affected > 0 {
+			inserted++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+func (s *Store) DeleteHolidayDate(ctx context.Context, calendarID int64, date string) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM holiday_dates WHERE calendar_id=$1 AND date=$2`, calendarID, date)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
