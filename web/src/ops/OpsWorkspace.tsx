@@ -16,6 +16,7 @@ import OpsModelsPage from './OpsModels';
 import OpsOrganizationsPage from './OpsOrganizations';
 import OpsPlansPage from './OpsPlans';
 import OpsRatiosPage from './OpsRatios';
+import OpsSystemUsersPage from './OpsSystemUsers';
 import OpsUsersPage from './OpsUsers';
 import './ops.css';
 
@@ -24,9 +25,10 @@ const pageMeta: Record<string, { title: string; group: string; icon: 'overview' 
   '/ops/organizations': { title: '客户管理', group: '客户管理', icon: 'organizations', hint: 'B端客户、专线与真实用户' },
   '/ops/users': { title: '用户管理', group: '客户管理', icon: 'users', hint: '账号、角色与批量操作' },
   '/ops/models': { title: '模型管理', group: '运营', icon: 'models', hint: '模型上下线、配额与路由' },
+  '/ops/system-users': { title: '系统用户', group: '运营', icon: 'users', hint: '平台运营账号与角色权限' },
   '/ops/audit': { title: '审计日志', group: '治理', icon: 'audit', hint: '操作证据与变更记录' },
-  '/ops/ratios': { title: '倍率管理', group: '治理', icon: 'spark', hint: '全局、组织与场景倍率版本' },
-  '/ops/plans': { title: '套餐管理', group: '治理', icon: 'spark', hint: '套餐模板与版本发布' },
+  '/ops/ratios': { title: '倍率管理', group: '运营', icon: 'spark', hint: '全局、组织与场景倍率版本' },
+  '/ops/plans': { title: '套餐管理', group: '运营', icon: 'spark', hint: '套餐模板与版本发布' },
   '/ops/finance': { title: '财务与对账', group: '治理', icon: 'spark', hint: '价格审批、账务与差异' }
 };
 
@@ -155,7 +157,8 @@ function OpsWorkspaceInner() {
             <Route path="ratios" element={<OpsRatiosPage token={token} role={session.role} />} />
             <Route path="plans" element={<OpsPlansPage token={token} role={session.role} />} />
             <Route path="finance" element={<OpsFinancePage token={token} role={session.role} />} />
-            {menus.some(menu => menu.path === '/ops/users') && <Route path="users" element={<OpsUsersPage token={token} currentRole={session.role} currentUserID={session.user.id} currentUserType={session.user_type} />} />}
+            {menus.some(menu => menu.path === '/ops/users') && <Route path="users" element={<OpsUsersPage token={token} />} />}
+            {menus.some(menu => menu.path === '/ops/system-users') && <Route path="system-users" element={<OpsSystemUsersPage token={token} currentRole={session.role} currentUserID={session.user.id} currentUserType={session.user_type} />} />}
             <Route path="audit" element={<OpsAuditPage token={token} />} />
             <Route path="*" element={<Navigate to={firstAllowed} replace />} />
           </Routes>

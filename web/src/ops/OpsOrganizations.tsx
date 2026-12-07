@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -23,6 +24,7 @@ import type { ItemsResponse, OpsOrganization, OpsOrganizationMember } from './ty
 
 export default function OpsOrganizationsPage({ token }: { token: string }) {
   const notify = useToast();
+  const navigate = useNavigate();
   const organizations = useOpsRequest<ItemsResponse<OpsOrganization>>('/api/ops/organizations', token);
   const [selectedID, setSelectedID] = useState<number | null>(null);
   const [organizationSearch, setOrganizationSearch] = useState('');
@@ -174,6 +176,15 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
                   <strong>{item.name}</strong>
                   <span>{item.code} · {item.member_count} 位用户 · {item.access_region}</span>
                 </div>
+                <span
+                  role="link"
+                  aria-label={`查看 ${item.name} 的用户`}
+                  className="ops-tree-action"
+                  onClick={event => {
+                    event.stopPropagation();
+                    navigate(`/ops/users?org=${encodeURIComponent(item.name)}`);
+                  }}
+                ><Icon name="users" size={13} />用户管理</span>
               </button>
             ))}
           </div>

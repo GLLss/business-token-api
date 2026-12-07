@@ -92,6 +92,7 @@ func opsMenus(includeUsers bool) []Menu {
 	}
 	menus = append(menus,
 		Menu{Title: "模型管理", Path: "/ops/models"},
+		Menu{Title: "系统用户", Path: "/ops/system-users"},
 		Menu{Title: "审计日志", Path: "/ops/audit"},
 		Menu{Title: "倍率管理", Path: "/ops/ratios"},
 		Menu{Title: "套餐管理", Path: "/ops/plans"},
