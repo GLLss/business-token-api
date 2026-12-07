@@ -11,6 +11,7 @@ import {
   Panel,
   SearchInput,
   StatusTag,
+  TableShell,
   useOpsRequest,
   useToast
 } from './components';
@@ -100,38 +101,37 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
 
       <Panel title="客户列表" description="企业客户、合同与接入状态。成员请通过每行的用户管理入口查看。"
         actions={<SearchInput value={organizationSearch} onChange={setOrganizationSearch} placeholder="搜索客户、编码或管理员" />}>
-        {organizations.loading && !organizations.data ? <LoadingRows columns={6} rows={8} /> : organizations.error ? <ErrorState message={organizations.error} onRetry={organizations.reload} /> : filteredOrganizations.length === 0 ? <EmptyState title="没有匹配的客户" description="调整客户搜索条件。" /> : (
-          <div className="ops-tree" role="list" aria-label="B端客户列表">
-            {filteredOrganizations.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                role="listitem"
-                className={`ops-tree-row${selectedID === item.id ? ' selected' : ''}`}
-                onClick={() => setSelectedID(item.id)}
-              >
-                <span className="ops-tree-folder"><Icon name="organizations" size={14} /></span>
-                <div className="ops-tree-main">
-                  <strong>{item.name}</strong>
-                  <span>{item.code} · {item.member_count} 位用户 · {item.access_region}</span>
-                </div>
-                <div className="ops-tree-meta">
-                  <span>{item.contract_no || '未签约'}</span>
-                  <span className="tabular">{(item.remaining_micro_credits / 1_000_000).toLocaleString()} credits</span>
-                  <StatusTag status={item.status === 'active' ? 'success' : 'danger'} label={item.status === 'active' ? '正常' : item.status} />
-                </div>
-                <span
-                  role="link"
-                  aria-label={`查看 ${item.name} 的用户`}
-                  className="ops-tree-action"
-                  onClick={event => {
-                    event.stopPropagation();
-                    navigate(`/ops/users?org=${encodeURIComponent(item.name)}`);
-                  }}
-                ><Icon name="users" size={13} />用户管理</span>
-              </button>
-            ))}
-          </div>
+        {organizations.loading && !organizations.data ? <LoadingRows columns={7} rows={8} /> : organizations.error ? <ErrorState message={organizations.error} onRetry={organizations.reload} /> : filteredOrganizations.length === 0 ? <EmptyState title="没有匹配的客户" description="调整客户搜索条件。" /> : (
+          <TableShell footer={<><span>{filteredOrganizations.length} 个客户</span><span>点击行选中客户，签约套餐与用户管理在行内操作</span></>}>
+            <table className="ops-table ops-compact-table">
+              <thead><tr>
+                <th>客户</th><th className="numeric">用户</th><th>接入区域</th><th>合同</th>
+                <th className="numeric">剩余额度</th><th>状态</th><th className="action-col">操作</th>
+              </tr></thead>
+              <tbody>{filteredOrganizations.map(item => (
+                <tr key={item.id} className={selectedID === item.id ? 'selected' : ''} onClick={() => setSelectedID(item.id)}>
+                  <td><div className="ops-person-cell"><span className="ops-avatar"><Icon name="organizations" size={13} /></span><div><strong>{item.name}</strong><span>{item.code}</span></div></div></td>
+                  <td className="numeric tabular">{item.member_count}</td>
+                  <td>{item.access_region}</td>
+                  <td className="ops-code">{item.contract_no || <span className="muted">未签约</span>}</td>
+                  <td className="numeric tabular">{(item.remaining_micro_credits / 1_000_000).toLocaleString()}</td>
+                  <td><StatusTag status={item.status === 'active' ? 'success' : 'danger'} label={item.status === 'active' ? '正常' : item.status} /></td>
+                  <td className="action-col"><div className="ops-row-actions">
+                    <button
+                      type="button"
+                      className="ops-row-action"
+                      onClick={event => { event.stopPropagation(); navigate(`/ops/users?org=${encodeURIComponent(item.name)}`); }}
+                    >用户管理</button>
+                    <button
+                      type="button"
+                      className="ops-row-action"
+                      onClick={event => { event.stopPropagation(); setSelectedID(item.id); setShowSignPlan(true); }}
+                    >签约</button>
+                  </div></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </TableShell>
         )}
       </Panel>
 
