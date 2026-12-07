@@ -1377,7 +1377,9 @@ func planVersionList(store *governance.Store) gin.HandlerFunc {
 func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool) {
 	request := struct {
 		PlanID         int64    `json:"plan_id" binding:"required,min=1"`
-		BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid"`
+		BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid api coding_plan token_plan"`
+		Tier           string   `json:"tier" binding:"omitempty,oneof=basic standard advanced flagship"`
+		PriceCNYMicro  int64    `json:"price_cny_micro" binding:"min=0"`
 		PeriodType     string   `json:"period_type" binding:"omitempty,oneof=monthly quarterly yearly custom"`
 		ValidityDays   *int64   `json:"validity_days" binding:"omitempty,min=1,max=36500"`
 		BaseCredits    int64    `json:"base_credits" binding:"min=0"`
@@ -1389,7 +1391,7 @@ func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool)
 		Concurrency    int64    `json:"concurrency_limit" binding:"min=0"`
 		Models         []string `json:"models" binding:"omitempty,dive,max=64"`
 		SeatTemplates  []struct {
-			SeatType           string `json:"seat_type" binding:"required,oneof=api coding_plan"`
+			SeatType           string `json:"seat_type" binding:"required,oneof=api coding_plan token_plan"`
 			SceneRatioSelector string `json:"scene_ratio_selector" binding:"omitempty,max=64"`
 			FiveHourCredits    int64  `json:"five_hour_credits" binding:"min=0"`
 			WeeklyCredits      int64  `json:"weekly_credits" binding:"min=0"`
@@ -1412,8 +1414,13 @@ func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool)
 	if request.OverflowPolicy == "" {
 		request.OverflowPolicy = "reject"
 	}
+	tier := request.Tier
+	if tier == "" {
+		tier = "standard"
+	}
 	input := governance.PlanVersionInput{
-		PlanID: request.PlanID, BillingMode: request.BillingMode, PeriodType: request.PeriodType,
+		PlanID: request.PlanID, BillingMode: request.BillingMode, Tier: tier, PriceCNYMicro: request.PriceCNYMicro,
+		PeriodType:   request.PeriodType,
 		ValidityDays: request.ValidityDays, BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits,
 		OverflowPolicy: request.OverflowPolicy, RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM,
 		RateLimitTPM: request.RateLimitTPM, Concurrency: request.Concurrency, Models: request.Models,
@@ -1440,7 +1447,9 @@ func createPlan(store *governance.Store, auditStore *identity.Store) gin.Handler
 			Code           string   `json:"code" binding:"required,min=2,max=64"`
 			Name           string   `json:"name" binding:"required,max=128"`
 			Description    string   `json:"description" binding:"omitempty,max=512"`
-			BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid"`
+			BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid api coding_plan token_plan"`
+			Tier           string   `json:"tier" binding:"omitempty,oneof=basic standard advanced flagship"`
+			PriceCNYMicro  int64    `json:"price_cny_micro" binding:"min=0"`
 			PeriodType     string   `json:"period_type" binding:"omitempty,oneof=monthly quarterly yearly custom"`
 			ValidityDays   *int64   `json:"validity_days" binding:"omitempty,min=1,max=36500"`
 			BaseCredits    int64    `json:"base_credits" binding:"min=0"`
@@ -1463,15 +1472,20 @@ func createPlan(store *governance.Store, auditStore *identity.Store) gin.Handler
 		if request.OverflowPolicy == "" {
 			request.OverflowPolicy = "reject"
 		}
+		tier := request.Tier
+		if tier == "" {
+			tier = "standard"
+		}
 		input := governance.PlanVersionInput{
-			BillingMode: request.BillingMode, PeriodType: request.PeriodType, ValidityDays: request.ValidityDays,
+			BillingMode: request.BillingMode, Tier: tier, PriceCNYMicro: request.PriceCNYMicro,
+			PeriodType: request.PeriodType, ValidityDays: request.ValidityDays,
 			BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits, OverflowPolicy: request.OverflowPolicy,
 			RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM, RateLimitTPM: request.RateLimitTPM,
 			Concurrency: request.Concurrency, Models: request.Models, Reason: request.Reason,
 		}
 		session := current(c)
 		input.CreatedBy = session.User.ID
-		item, err := store.CreatePlan(c.Request.Context(), request.Code, request.Name, request.Description, request.BillingMode, input)
+		item, err := store.CreatePlan(c.Request.Context(), request.Code, request.Name, request.Description, request.BillingMode, tier, input)
 		if err != nil {
 			errorResponse(c, http.StatusConflict, "create plan failed")
 			return

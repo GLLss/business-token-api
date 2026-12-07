@@ -79,3 +79,5 @@ Phase 1 完成了基础链路与治理骨架。对照《专线网关：计费与
 | M8 | 配置快照发布与网关原子加载 | P2 |
 
 详细执行计划见 [phase-2-billing-control-completion.md](./phase-2-billing-control-completion.md)。
+
+2026-12-07 产品重新梳理后，计费模式重构为三种产品级模式（API 按量付费 / Coding Plan / Token Plan），方案见 [billing-modes-three-modes.md](./billing-modes-three-modes.md)，已随 M3 基础设施一并落地。

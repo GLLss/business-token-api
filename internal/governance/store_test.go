@@ -39,7 +39,13 @@ func TestFinanceCenterMatchesLedger(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const userID = 4
+	// Fresh databases only seed orders for the first user, so make this test self-sufficient.
+	defer database.ExecContext(ctx, `DELETE FROM recharges WHERE order_no LIKE 'governance-test-%'`)
+	defer database.ExecContext(ctx, `DELETE FROM billing_orders WHERE order_no LIKE 'governance-test-%'`)
 	defer database.ExecContext(ctx, `DELETE FROM ledger_entries WHERE event_id LIKE 'governance-test-%'`)
+	if err := seedFinanceFixtures(ctx, database, userID); err != nil {
+		t.Fatal(err)
+	}
 	for index, credits := range []int64{100, 200} {
 		if _, err := database.ExecContext(ctx, `
 			INSERT INTO ledger_entries(event_id,user_id,entry_type,credits,balance_after,created_at)
@@ -230,8 +236,8 @@ func TestPlanVersionLifecycleAndSignOrganization(t *testing.T) {
 	defer database.ExecContext(ctx, `DELETE FROM quota_accounts WHERE source_id LIKE 'plan:%gov-test-plan%'`)
 	defer database.ExecContext(ctx, `UPDATE contracts SET plan_id=NULL,plan_version_id=NULL,billing_mode='hybrid',updated_at=now() WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND plan_id IS NOT NULL`)
 
-	first, err := store.CreatePlan(ctx, code, "Governance Test Plan", "integration", "balance", PlanVersionInput{
-		BillingMode: "balance", PeriodType: "monthly", BalanceCredits: 5000000,
+	first, err := store.CreatePlan(ctx, code, "Governance Test Plan", "integration", "balance", "standard", PlanVersionInput{
+		BillingMode: "balance", Tier: "standard", PeriodType: "monthly", BalanceCredits: 5000000,
 		RateLimitTPS: 50, RateLimitRPM: 500, RateLimitTPM: 100000, Concurrency: 20,
 		Models: []string{"gpt-4o-mini"}, Reason: "governance test", CreatedBy: creatorID,
 	})
@@ -260,7 +266,7 @@ func TestPlanVersionLifecycleAndSignOrganization(t *testing.T) {
 	}
 
 	second, err := store.CreatePlanVersion(ctx, PlanVersionInput{
-		PlanID: first.PlanID, BillingMode: "balance", PeriodType: "monthly", BalanceCredits: 8000000,
+		PlanID: first.PlanID, BillingMode: "balance", Tier: "standard", PeriodType: "monthly", BalanceCredits: 8000000,
 		Models: []string{"gpt-4o-mini", "gpt-4o"}, Reason: "governance test v2", CreatedBy: creatorID,
 	})
 	if err != nil {
@@ -326,4 +332,18 @@ func TestPlanVersionLifecycleAndSignOrganization(t *testing.T) {
 	if gatewayContract.PlanCode != code {
 		t.Fatalf("expected plan selector %s, got contract %+v", code, gatewayContract)
 	}
+}
+
+func seedFinanceFixtures(ctx context.Context, database *sql.DB, userID int64) error {
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO billing_orders(order_no,user_id,amount,status,external_id,paid_at)
+		VALUES ('governance-test-order', $1, 1000000, 'paid', 'governance-test-external', now())
+		ON CONFLICT (order_no) DO NOTHING`, userID); err != nil {
+		return err
+	}
+	_, err := database.ExecContext(ctx, `
+		INSERT INTO recharges(order_no,user_id,amount,status,sync_status,external_id,synced_at)
+		VALUES ('governance-test-order', $1, 1000000, 'synced', 'success', 'governance-test-external', now())
+		ON CONFLICT DO NOTHING`, userID)
+	return err
 }

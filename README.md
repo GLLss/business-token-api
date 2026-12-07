@@ -38,9 +38,15 @@ make build
 
 用户级基础并发限流默认 60 次/分钟，可通过 `RATE_LIMIT_PER_MINUTE` 配置；限流命中返回 HTTP 429 和 `rate_limit_exceeded`。
 
-## 商业额度与 Key
+## 商业计费与 Key
 
-套餐支持 5 小时/周/月周期权益、加油包、席位独立额度与账户余额，按“周期权益 → 加油包 → 席位额度 → 余额”扣减。API Key 支持标准/Coding Plan 分组、模型权限、按 Key 限流、有效期、轮换、禁用、删除和操作审计。
+系统提供三种计费模式：
+
+1. **API 模式**：充值（1 元 = 100,000 credits）后按量消费，模型定价按 元/百万Token，输入/输出分别计价；
+2. **Coding Plan**：订阅制 credits，多级别（基础/标准/高级/旗舰），席位享受 5 小时/周/月三窗口公平使用，参考智谱 Coding Plan；
+3. **Token Plan**：席位制 credits，多级别席位按自然月发放额度，参考阿里云百炼 Token Plan 席位设计。
+
+设计详见 [roadmap/billing-modes-three-modes.md](roadmap/billing-modes-three-modes.md)。计费内核统一为 micro_credit 账本：席位 5 小时(10) → 席位周(20) → 席位月(30) → 组织周期包(40) → 加油包(45) → 余额(50)。API Key 支持标准/Coding Plan/Token Plan 分组、模型权限、按 Key 限流、有效期、轮换、禁用、删除和操作审计。
 
 ## 运营与治理
 

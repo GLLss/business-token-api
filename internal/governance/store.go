@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"business-token-api/internal/pricing"
 )
 
 type Store struct {
@@ -19,7 +21,8 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
 func (s *Store) ModelPrices(ctx context.Context) ([]ModelPrice, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT model,input_credits_per_1k,output_credits_per_1k,status,updated_at
+		SELECT model,input_credits_per_1k,output_credits_per_1k,
+		       input_micro_credits_per_million,output_micro_credits_per_million,status,updated_at
 		FROM model_prices ORDER BY model`)
 	if err != nil {
 		return nil, err
@@ -28,9 +31,12 @@ func (s *Store) ModelPrices(ctx context.Context) ([]ModelPrice, error) {
 	items := []ModelPrice{}
 	for rows.Next() {
 		item := ModelPrice{}
-		if err := rows.Scan(&item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K, &item.Status, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.Model, &item.InputCreditsPer1K, &item.OutputCreditsPer1K,
+			&item.InputMicroCreditsPerMillion, &item.OutputMicroCreditsPerMillion, &item.Status, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
+		item.InputCNYPerMillion = pricing.CNYPerMillionTokens(item.InputMicroCreditsPerMillion)
+		item.OutputCNYPerMillion = pricing.CNYPerMillionTokens(item.OutputMicroCreditsPerMillion)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -1377,6 +1383,8 @@ func (s *Store) DeleteHolidayDate(ctx context.Context, calendarID int64, date st
 type PlanVersionInput struct {
 	PlanID         int64
 	BillingMode    string
+	Tier           string
+	PriceCNYMicro  int64
 	PeriodType     string
 	ValidityDays   *int64
 	BaseCredits    int64
@@ -1398,6 +1406,7 @@ type PlanShell struct {
 	Name           string    `json:"name"`
 	Description    string    `json:"description"`
 	BillingMode    string    `json:"billing_mode"`
+	Tier           string    `json:"tier"`
 	Status         string    `json:"status"`
 	CurrentVersion int64     `json:"current_version_no"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -1405,7 +1414,7 @@ type PlanShell struct {
 
 func (s *Store) ListPlans(ctx context.Context) ([]PlanShell, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,code,name,description,billing_mode,status,current_version_no,created_at
+		SELECT id,code,name,description,billing_mode,tier,status,current_version_no,created_at
 		FROM plans ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -1414,7 +1423,7 @@ func (s *Store) ListPlans(ctx context.Context) ([]PlanShell, error) {
 	items := []PlanShell{}
 	for rows.Next() {
 		item := PlanShell{}
-		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode,
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode, &item.Tier,
 			&item.Status, &item.CurrentVersion, &item.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -1425,7 +1434,7 @@ func (s *Store) ListPlans(ctx context.Context) ([]PlanShell, error) {
 
 func (s *Store) ListPlanVersions(ctx context.Context, planID int64) ([]PlanVersion, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.period_type,pv.validity_days,
+		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.tier,pv.price_cny_micro,pv.period_type,pv.validity_days,
 		       pv.base_credits,pv.balance_credits,pv.overflow_policy,pv.rate_limit_tps,pv.rate_limit_rpm,
 		       pv.rate_limit_tpm,pv.concurrency_limit,pv.status,pv.created_by,COALESCE(c.display_name,''),
 		       pv.approved_by,COALESCE(a.display_name,''),pv.reason,pv.created_at
@@ -1444,7 +1453,7 @@ func (s *Store) ListPlanVersions(ctx context.Context, planID int64) ([]PlanVersi
 		item := PlanVersion{Models: []string{}, SeatTemplates: []PlanVersionSeatTemplate{}}
 		var validity sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanCode, &item.PlanName, &item.VersionNo,
-			&item.BillingMode, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
+			&item.BillingMode, &item.Tier, &item.PriceCNYMicro, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
 			&item.OverflowPolicy, &item.RateLimitTPS, &item.RateLimitRPM, &item.RateLimitTPM, &item.Concurrency,
 			&item.Status, &item.CreatedBy, &item.CreatedByName, &item.ApprovedBy, &item.ApprovedByName,
 			&item.Reason, &item.CreatedAt); err != nil {
@@ -1454,6 +1463,7 @@ func (s *Store) ListPlanVersions(ctx context.Context, planID int64) ([]PlanVersi
 			value := validity.Int64
 			item.ValidityDays = &value
 		}
+		item.PriceCNY = pricing.CNYFromMicro(item.PriceCNYMicro)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -1531,7 +1541,7 @@ func (s *Store) fillPlanVersionDetails(ctx context.Context, items []PlanVersion)
 	return nil
 }
 
-func (s *Store) CreatePlan(ctx context.Context, code, name, description, billingMode string, input PlanVersionInput) (PlanVersion, error) {
+func (s *Store) CreatePlan(ctx context.Context, code, name, description, billingMode, tier string, input PlanVersionInput) (PlanVersion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return PlanVersion{}, err
@@ -1539,8 +1549,8 @@ func (s *Store) CreatePlan(ctx context.Context, code, name, description, billing
 	defer tx.Rollback()
 	var planID int64
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO plans(code,name,description,billing_mode,current_version_no) VALUES($1,$2,$3,$4,1)
-		RETURNING id`, code, name, description, billingMode).Scan(&planID); err != nil {
+		INSERT INTO plans(code,name,description,billing_mode,tier,current_version_no) VALUES($1,$2,$3,$4,$5,1)
+		RETURNING id`, code, name, description, billingMode, tier).Scan(&planID); err != nil {
 		return PlanVersion{}, err
 	}
 	input.PlanID = planID
@@ -1577,14 +1587,21 @@ func insertPlanVersion(ctx context.Context, tx *sql.Tx, input PlanVersionInput) 
 	if input.PeriodType == "" {
 		input.PeriodType = "monthly"
 	}
+	if input.Tier == "" {
+		input.Tier = "standard"
+	}
+	if err := validatePlanVersionInput(input); err != nil {
+		return 0, err
+	}
 	var id int64
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO plan_versions(plan_id,version_no,billing_mode,period_type,validity_days,base_credits,balance_credits,
+		INSERT INTO plan_versions(plan_id,version_no,billing_mode,tier,price_cny_micro,period_type,validity_days,base_credits,balance_credits,
 			overflow_policy,rate_limit_tps,rate_limit_rpm,rate_limit_tpm,concurrency_limit,reason,created_by)
 		VALUES($1,(SELECT COALESCE(MAX(version_no),0)+1 FROM plan_versions WHERE plan_id=$1),
-		       $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		       $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 		RETURNING id`,
-		input.PlanID, input.BillingMode, input.PeriodType, input.ValidityDays, input.BaseCredits, input.BalanceCredits,
+		input.PlanID, input.BillingMode, input.Tier, input.PriceCNYMicro, input.PeriodType, input.ValidityDays,
+		input.BaseCredits, input.BalanceCredits,
 		input.OverflowPolicy, input.RateLimitTPS, input.RateLimitRPM, input.RateLimitTPM, input.Concurrency,
 		input.Reason, input.CreatedBy).Scan(&id)
 	if err != nil {
@@ -1613,6 +1630,52 @@ func insertPlanVersion(ctx context.Context, tx *sql.Tx, input PlanVersionInput) 
 	return id, nil
 }
 
+// validatePlanVersionInput enforces the entitlement shape of the three product
+// billing modes while keeping legacy mechanism modes permissive.
+func validatePlanVersionInput(input PlanVersionInput) error {
+	switch input.BillingMode {
+	case "api":
+		if input.BaseCredits != 0 {
+			return fmt.Errorf("api mode must not define periodic base credits")
+		}
+		if input.OverflowPolicy != "reject" {
+			return fmt.Errorf("api mode overflow policy must be reject")
+		}
+		for _, seat := range input.SeatTemplates {
+			if seat.FiveHourCredits != 0 || seat.WeeklyCredits != 0 || seat.MonthlyCredits != 0 {
+				return fmt.Errorf("api mode must not define seat entitlement credits")
+			}
+		}
+	case "coding_plan":
+		hasCodingSeat := false
+		for _, seat := range input.SeatTemplates {
+			if seat.SeatType == "coding_plan" {
+				hasCodingSeat = true
+				if seat.FiveHourCredits <= 0 && seat.WeeklyCredits <= 0 && seat.MonthlyCredits <= 0 {
+					return fmt.Errorf("coding_plan seat template requires at least one periodic credit window")
+				}
+			}
+		}
+		if !hasCodingSeat && input.BaseCredits <= 0 {
+			return fmt.Errorf("coding_plan requires a coding_plan seat template or organization base credits")
+		}
+	case "token_plan":
+		hasTokenSeat := false
+		for _, seat := range input.SeatTemplates {
+			if seat.SeatType == "token_plan" {
+				hasTokenSeat = true
+				if seat.MonthlyCredits <= 0 {
+					return fmt.Errorf("token_plan seat template requires monthly credits")
+				}
+			}
+		}
+		if !hasTokenSeat {
+			return fmt.Errorf("token_plan requires a token_plan seat template")
+		}
+	}
+	return nil
+}
+
 func (s *Store) getPlanVersion(ctx context.Context, id int64) (PlanVersion, error) {
 	items, err := s.ListPlanVersionsByID(ctx, id)
 	if err != nil {
@@ -1626,7 +1689,7 @@ func (s *Store) getPlanVersion(ctx context.Context, id int64) (PlanVersion, erro
 
 func (s *Store) ListPlanVersionsByID(ctx context.Context, id int64) ([]PlanVersion, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.period_type,pv.validity_days,
+		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.tier,pv.price_cny_micro,pv.period_type,pv.validity_days,
 		       pv.base_credits,pv.balance_credits,pv.overflow_policy,pv.rate_limit_tps,pv.rate_limit_rpm,
 		       pv.rate_limit_tpm,pv.concurrency_limit,pv.status,pv.created_by,COALESCE(c.display_name,''),
 		       pv.approved_by,COALESCE(a.display_name,''),pv.reason,pv.created_at
@@ -1644,7 +1707,7 @@ func (s *Store) ListPlanVersionsByID(ctx context.Context, id int64) ([]PlanVersi
 		item := PlanVersion{Models: []string{}, SeatTemplates: []PlanVersionSeatTemplate{}}
 		var validity sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanCode, &item.PlanName, &item.VersionNo,
-			&item.BillingMode, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
+			&item.BillingMode, &item.Tier, &item.PriceCNYMicro, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
 			&item.OverflowPolicy, &item.RateLimitTPS, &item.RateLimitRPM, &item.RateLimitTPM, &item.Concurrency,
 			&item.Status, &item.CreatedBy, &item.CreatedByName, &item.ApprovedBy, &item.ApprovedByName,
 			&item.Reason, &item.CreatedAt); err != nil {
@@ -1654,6 +1717,7 @@ func (s *Store) ListPlanVersionsByID(ctx context.Context, id int64) ([]PlanVersi
 			value := validity.Int64
 			item.ValidityDays = &value
 		}
+		item.PriceCNY = pricing.CNYFromMicro(item.PriceCNYMicro)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -1724,9 +1788,9 @@ func (s *Store) DisablePlan(ctx context.Context, planID int64) (PlanShell, error
 func (s *Store) getPlanShell(ctx context.Context, planID int64) (PlanShell, error) {
 	item := PlanShell{}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id,code,name,description,billing_mode,status,current_version_no,created_at
+		SELECT id,code,name,description,billing_mode,tier,status,current_version_no,created_at
 		FROM plans WHERE id=$1`, planID).
-		Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode, &item.Status, &item.CurrentVersion, &item.CreatedAt)
+		Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode, &item.Tier, &item.Status, &item.CurrentVersion, &item.CreatedAt)
 	return item, err
 }
 
@@ -1775,30 +1839,37 @@ func (s *Store) SignOrganizationPlan(ctx context.Context, orgID, planVersionID i
 	}
 
 	switch billingMode {
-	case "balance":
+	case "balance", "api":
+		// API mode relies on recharge (balance_issue) events; balance_credits acts as
+		// an optional promotional starting balance granted at signing time.
 		if balanceCredits > 0 {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
-				VALUES($1,$2,'org',$1,'balance',$3,'one_time',$4,$5,$5,'reject',10,'active',now(),$6)
+				VALUES($1,$2,'org',$1,'balance',$3,'one_time',$4,$5,$5,'reject',50,'active',now(),$6)
 				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
 					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
 				orgID, contractID, "plan:balance:"+planCode, "one_time", balanceCredits*1000000, expiresAt); err != nil {
 				return ContractInfo{}, err
 			}
 		}
-	case "period":
+	case "period", "coding_plan":
+		// Coding Plan seats receive five-hour/weekly/monthly entitlements via seat_issue;
+		// base_credits optionally provisions an organization-level package on top.
 		if baseCredits > 0 {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
-				VALUES($1,$2,'org',$1,'period_package',$3,$4,$4||':'||to_char(now(),'YYYY-MM-DD'),$5,$5,$6,20,'active',now(),$7)
+				VALUES($1,$2,'org',$1,'period_package',$3,$4,$4||':'||to_char(now(),'YYYY-MM-DD'),$5,$5,$6,40,'active',now(),$7)
 				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
 					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
 				orgID, contractID, "plan:package:"+planCode, periodType, baseCredits*1000000, overflow, expiresAt); err != nil {
 				return ContractInfo{}, err
 			}
 		}
+	case "token_plan":
+		// Token Plan entitlements are provisioned per seat via seat_issue; nothing is
+		// generated at organization level beyond the contract binding itself.
 	}
 
 	if err := tx.Commit(); err != nil {

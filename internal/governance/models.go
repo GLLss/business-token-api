@@ -3,11 +3,15 @@ package governance
 import "time"
 
 type ModelPrice struct {
-	Model              string    `json:"model"`
-	InputCreditsPer1K  int64     `json:"input_credits_per_1k"`
-	OutputCreditsPer1K int64     `json:"output_credits_per_1k"`
-	Status             string    `json:"status"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	Model                        string    `json:"model"`
+	InputCreditsPer1K            int64     `json:"input_credits_per_1k"`
+	OutputCreditsPer1K           int64     `json:"output_credits_per_1k"`
+	InputMicroCreditsPerMillion  int64     `json:"input_micro_credits_per_million"`
+	OutputMicroCreditsPerMillion int64     `json:"output_micro_credits_per_million"`
+	InputCNYPerMillion           float64   `json:"input_cny_per_million"`
+	OutputCNYPerMillion          float64   `json:"output_cny_per_million"`
+	Status                       string    `json:"status"`
+	UpdatedAt                    time.Time `json:"updated_at"`
 }
 
 type FinanceCenter struct {
@@ -326,6 +330,9 @@ type PlanVersion struct {
 	PlanName       string                    `json:"plan_name"`
 	VersionNo      int64                     `json:"version_no"`
 	BillingMode    string                    `json:"billing_mode"`
+	Tier           string                    `json:"tier"`
+	PriceCNYMicro  int64                     `json:"price_cny_micro"`
+	PriceCNY       float64                   `json:"price_cny"`
 	PeriodType     string                    `json:"period_type"`
 	ValidityDays   *int64                    `json:"validity_days,omitempty"`
 	BaseCredits    int64                     `json:"base_credits"`
