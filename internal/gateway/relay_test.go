@@ -161,3 +161,13 @@ func TestGatewayPersonalKeyBillsWithoutContract(t *testing.T) {
 		t.Fatalf("commits=%+v want one reservation with user_id=10", store.commits)
 	}
 }
+
+func TestPlanSelectorPrefersSignedPlanCode(t *testing.T) {
+	contract := &identity.Contract{BillingMode: "balance", PlanCode: "enterprise-pro"}
+	if got := billingMode(identity.GatewayContext{Contract: contract}); got != "enterprise-pro" {
+		t.Fatalf("expected plan code selector, got %q", got)
+	}
+	if got := billingMode(identity.GatewayContext{Contract: &identity.Contract{BillingMode: "balance"}}); got != "balance" {
+		t.Fatalf("expected billing mode fallback, got %q", got)
+	}
+}

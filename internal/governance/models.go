@@ -305,3 +305,43 @@ type HolidayDate struct {
 	DayType    string `json:"day_type"`
 	Name       string `json:"name"`
 }
+
+type PlanVersionSeatTemplate struct {
+	SeatType           string `json:"seat_type"`
+	SceneRatioSelector string `json:"scene_ratio_selector"`
+	FiveHourCredits    int64  `json:"five_hour_credits"`
+	WeeklyCredits      int64  `json:"weekly_credits"`
+	MonthlyCredits     int64  `json:"monthly_credits"`
+	RateLimitTPS       int64  `json:"rate_limit_tps"`
+	RateLimitRPM       int64  `json:"rate_limit_rpm"`
+	RateLimitTPM       int64  `json:"rate_limit_tpm"`
+	ConcurrencyLimit   int64  `json:"concurrency_limit"`
+	OverflowPolicy     string `json:"overflow_policy"`
+}
+
+type PlanVersion struct {
+	ID             int64                     `json:"id"`
+	PlanID         int64                     `json:"plan_id"`
+	PlanCode       string                    `json:"plan_code"`
+	PlanName       string                    `json:"plan_name"`
+	VersionNo      int64                     `json:"version_no"`
+	BillingMode    string                    `json:"billing_mode"`
+	PeriodType     string                    `json:"period_type"`
+	ValidityDays   *int64                    `json:"validity_days,omitempty"`
+	BaseCredits    int64                     `json:"base_credits"`
+	BalanceCredits int64                     `json:"balance_credits"`
+	OverflowPolicy string                    `json:"overflow_policy"`
+	RateLimitTPS   int64                     `json:"rate_limit_tps"`
+	RateLimitRPM   int64                     `json:"rate_limit_rpm"`
+	RateLimitTPM   int64                     `json:"rate_limit_tpm"`
+	Concurrency    int64                     `json:"concurrency_limit"`
+	Models         []string                  `json:"models"`
+	SeatTemplates  []PlanVersionSeatTemplate `json:"seat_templates"`
+	Status         string                    `json:"status"`
+	CreatedBy      *int64                    `json:"created_by,omitempty"`
+	CreatedByName  string                    `json:"created_by_name"`
+	ApprovedBy     *int64                    `json:"approved_by,omitempty"`
+	ApprovedByName string                    `json:"approved_by_name"`
+	Reason         string                    `json:"reason"`
+	CreatedAt      time.Time                 `json:"created_at"`
+}

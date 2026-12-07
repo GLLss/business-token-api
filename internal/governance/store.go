@@ -1373,3 +1373,447 @@ func (s *Store) DeleteHolidayDate(ctx context.Context, calendarID int64, date st
 	}
 	return nil
 }
+
+type PlanVersionInput struct {
+	PlanID         int64
+	BillingMode    string
+	PeriodType     string
+	ValidityDays   *int64
+	BaseCredits    int64
+	BalanceCredits int64
+	OverflowPolicy string
+	RateLimitTPS   int64
+	RateLimitRPM   int64
+	RateLimitTPM   int64
+	Concurrency    int64
+	Models         []string
+	SeatTemplates  []PlanVersionSeatTemplate
+	Reason         string
+	CreatedBy      int64
+}
+
+type PlanShell struct {
+	ID             int64     `json:"id"`
+	Code           string    `json:"code"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	BillingMode    string    `json:"billing_mode"`
+	Status         string    `json:"status"`
+	CurrentVersion int64     `json:"current_version_no"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func (s *Store) ListPlans(ctx context.Context) ([]PlanShell, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id,code,name,description,billing_mode,status,current_version_no,created_at
+		FROM plans ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlanShell{}
+	for rows.Next() {
+		item := PlanShell{}
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode,
+			&item.Status, &item.CurrentVersion, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ListPlanVersions(ctx context.Context, planID int64) ([]PlanVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.period_type,pv.validity_days,
+		       pv.base_credits,pv.balance_credits,pv.overflow_policy,pv.rate_limit_tps,pv.rate_limit_rpm,
+		       pv.rate_limit_tpm,pv.concurrency_limit,pv.status,pv.created_by,COALESCE(c.display_name,''),
+		       pv.approved_by,COALESCE(a.display_name,''),pv.reason,pv.created_at
+		FROM plan_versions pv
+		JOIN plans p ON p.id=pv.plan_id
+		LEFT JOIN internal_users c ON c.id=pv.created_by
+		LEFT JOIN internal_users a ON a.id=pv.approved_by
+		WHERE ($1=0 OR pv.plan_id=$1)
+		ORDER BY pv.plan_id,pv.version_no DESC`, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlanVersion{}
+	for rows.Next() {
+		item := PlanVersion{Models: []string{}, SeatTemplates: []PlanVersionSeatTemplate{}}
+		var validity sql.NullInt64
+		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanCode, &item.PlanName, &item.VersionNo,
+			&item.BillingMode, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
+			&item.OverflowPolicy, &item.RateLimitTPS, &item.RateLimitRPM, &item.RateLimitTPM, &item.Concurrency,
+			&item.Status, &item.CreatedBy, &item.CreatedByName, &item.ApprovedBy, &item.ApprovedByName,
+			&item.Reason, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		if validity.Valid {
+			value := validity.Int64
+			item.ValidityDays = &value
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillPlanVersionDetails(ctx, items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Store) fillPlanVersionDetails(ctx context.Context, items []PlanVersion) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, len(items))
+	args := make([]any, len(items))
+	for index, item := range items {
+		ids[index] = fmt.Sprintf("$%d", index+1)
+		args[index] = item.ID
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT plan_version_id,model FROM plan_version_models WHERE plan_version_id IN (`+strings.Join(ids, ",")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	models := map[int64][]string{}
+	for rows.Next() {
+		var versionID int64
+		var model string
+		if err := rows.Scan(&versionID, &model); err != nil {
+			rows.Close()
+			return err
+		}
+		models[versionID] = append(models[versionID], model)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT plan_version_id,seat_type,scene_ratio_selector,five_hour_credits,weekly_credits,monthly_credits,
+		       rate_limit_tps,rate_limit_rpm,rate_limit_tpm,concurrency_limit,overflow_policy
+		FROM plan_version_seat_templates WHERE plan_version_id IN (`+strings.Join(ids, ",")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	seats := map[int64][]PlanVersionSeatTemplate{}
+	for rows.Next() {
+		var versionID int64
+		item := PlanVersionSeatTemplate{}
+		if err := rows.Scan(&versionID, &item.SeatType, &item.SceneRatioSelector, &item.FiveHourCredits,
+			&item.WeeklyCredits, &item.MonthlyCredits, &item.RateLimitTPS, &item.RateLimitRPM,
+			&item.RateLimitTPM, &item.ConcurrencyLimit, &item.OverflowPolicy); err != nil {
+			rows.Close()
+			return err
+		}
+		seats[versionID] = append(seats[versionID], item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for index := range items {
+		if values := models[items[index].ID]; len(values) > 0 {
+			items[index].Models = values
+		}
+		if values := seats[items[index].ID]; len(values) > 0 {
+			items[index].SeatTemplates = values
+		}
+	}
+	return nil
+}
+
+func (s *Store) CreatePlan(ctx context.Context, code, name, description, billingMode string, input PlanVersionInput) (PlanVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	defer tx.Rollback()
+	var planID int64
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO plans(code,name,description,billing_mode,current_version_no) VALUES($1,$2,$3,$4,1)
+		RETURNING id`, code, name, description, billingMode).Scan(&planID); err != nil {
+		return PlanVersion{}, err
+	}
+	input.PlanID = planID
+	versionID, err := insertPlanVersion(ctx, tx, input)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PlanVersion{}, err
+	}
+	return s.getPlanVersion(ctx, versionID)
+}
+
+func (s *Store) CreatePlanVersion(ctx context.Context, input PlanVersionInput) (PlanVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	defer tx.Rollback()
+	versionID, err := insertPlanVersion(ctx, tx, input)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PlanVersion{}, err
+	}
+	return s.getPlanVersion(ctx, versionID)
+}
+
+func insertPlanVersion(ctx context.Context, tx *sql.Tx, input PlanVersionInput) (int64, error) {
+	if input.OverflowPolicy == "" {
+		input.OverflowPolicy = "reject"
+	}
+	if input.PeriodType == "" {
+		input.PeriodType = "monthly"
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO plan_versions(plan_id,version_no,billing_mode,period_type,validity_days,base_credits,balance_credits,
+			overflow_policy,rate_limit_tps,rate_limit_rpm,rate_limit_tpm,concurrency_limit,reason,created_by)
+		VALUES($1,(SELECT COALESCE(MAX(version_no),0)+1 FROM plan_versions WHERE plan_id=$1),
+		       $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		RETURNING id`,
+		input.PlanID, input.BillingMode, input.PeriodType, input.ValidityDays, input.BaseCredits, input.BalanceCredits,
+		input.OverflowPolicy, input.RateLimitTPS, input.RateLimitRPM, input.RateLimitTPM, input.Concurrency,
+		input.Reason, input.CreatedBy).Scan(&id)
+	if err != nil {
+		return 0, err
+	}
+	for _, model := range input.Models {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO plan_version_models(plan_version_id,model) VALUES($1,$2) ON CONFLICT DO NOTHING`, id, model); err != nil {
+			return 0, err
+		}
+	}
+	for _, seat := range input.SeatTemplates {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO plan_version_seat_templates(plan_version_id,seat_type,scene_ratio_selector,five_hour_credits,
+				weekly_credits,monthly_credits,rate_limit_tps,rate_limit_rpm,rate_limit_tpm,concurrency_limit,overflow_policy)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			ON CONFLICT (plan_version_id,seat_type) DO UPDATE SET scene_ratio_selector=EXCLUDED.scene_ratio_selector,
+				five_hour_credits=EXCLUDED.five_hour_credits,weekly_credits=EXCLUDED.weekly_credits,
+				monthly_credits=EXCLUDED.monthly_credits,rate_limit_tps=EXCLUDED.rate_limit_tps,
+				rate_limit_rpm=EXCLUDED.rate_limit_rpm,rate_limit_tpm=EXCLUDED.rate_limit_tpm,
+				concurrency_limit=EXCLUDED.concurrency_limit,overflow_policy=EXCLUDED.overflow_policy`,
+			id, seat.SeatType, seat.SceneRatioSelector, seat.FiveHourCredits, seat.WeeklyCredits, seat.MonthlyCredits,
+			seat.RateLimitTPS, seat.RateLimitRPM, seat.RateLimitTPM, seat.ConcurrencyLimit, seat.OverflowPolicy); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
+func (s *Store) getPlanVersion(ctx context.Context, id int64) (PlanVersion, error) {
+	items, err := s.ListPlanVersionsByID(ctx, id)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	if len(items) == 0 {
+		return PlanVersion{}, sql.ErrNoRows
+	}
+	return items[0], nil
+}
+
+func (s *Store) ListPlanVersionsByID(ctx context.Context, id int64) ([]PlanVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT pv.id,pv.plan_id,p.code,p.name,pv.version_no,pv.billing_mode,pv.period_type,pv.validity_days,
+		       pv.base_credits,pv.balance_credits,pv.overflow_policy,pv.rate_limit_tps,pv.rate_limit_rpm,
+		       pv.rate_limit_tpm,pv.concurrency_limit,pv.status,pv.created_by,COALESCE(c.display_name,''),
+		       pv.approved_by,COALESCE(a.display_name,''),pv.reason,pv.created_at
+		FROM plan_versions pv
+		JOIN plans p ON p.id=pv.plan_id
+		LEFT JOIN internal_users c ON c.id=pv.created_by
+		LEFT JOIN internal_users a ON a.id=pv.approved_by
+		WHERE pv.id=$1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PlanVersion{}
+	for rows.Next() {
+		item := PlanVersion{Models: []string{}, SeatTemplates: []PlanVersionSeatTemplate{}}
+		var validity sql.NullInt64
+		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanCode, &item.PlanName, &item.VersionNo,
+			&item.BillingMode, &item.PeriodType, &validity, &item.BaseCredits, &item.BalanceCredits,
+			&item.OverflowPolicy, &item.RateLimitTPS, &item.RateLimitRPM, &item.RateLimitTPM, &item.Concurrency,
+			&item.Status, &item.CreatedBy, &item.CreatedByName, &item.ApprovedBy, &item.ApprovedByName,
+			&item.Reason, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		if validity.Valid {
+			value := validity.Int64
+			item.ValidityDays = &value
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillPlanVersionDetails(ctx, items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Store) ApprovePlanVersion(ctx context.Context, versionID, approverID int64) (PlanVersion, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE plan_versions SET status='approved',approved_by=$2
+		WHERE id=$1 AND status='draft' AND (created_by IS NULL OR created_by<>$2)`, versionID, approverID)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return PlanVersion{}, sql.ErrNoRows
+	}
+	return s.getPlanVersion(ctx, versionID)
+}
+
+func (s *Store) PublishPlanVersion(ctx context.Context, versionID int64) (PlanVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	defer tx.Rollback()
+	var planID int64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE plan_versions SET status='active'
+		WHERE id=$1 AND status='approved'
+		RETURNING plan_id`, versionID).Scan(&planID); err != nil {
+		return PlanVersion{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plan_versions SET status='retired' WHERE plan_id=$1 AND status='active' AND id<>$2`, planID, versionID); err != nil {
+		return PlanVersion{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plans SET current_version_no=(SELECT version_no FROM plan_versions WHERE id=$2) WHERE id=$1`, planID, versionID); err != nil {
+		return PlanVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PlanVersion{}, err
+	}
+	return s.getPlanVersion(ctx, versionID)
+}
+
+func (s *Store) DisablePlan(ctx context.Context, planID int64) (PlanShell, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PlanShell{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE plans SET status='disabled' WHERE id=$1 AND status='active'`, planID); err != nil {
+		return PlanShell{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plan_versions SET status='retired' WHERE plan_id=$1 AND status IN ('draft','approved','active')`, planID); err != nil {
+		return PlanShell{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PlanShell{}, err
+	}
+	return s.getPlanShell(ctx, planID)
+}
+
+func (s *Store) getPlanShell(ctx context.Context, planID int64) (PlanShell, error) {
+	item := PlanShell{}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id,code,name,description,billing_mode,status,current_version_no,created_at
+		FROM plans WHERE id=$1`, planID).
+		Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode, &item.Status, &item.CurrentVersion, &item.CreatedAt)
+	return item, err
+}
+
+// SignOrganizationPlan binds a contract to a published plan version and applies
+// its quota entitlement to the organization's canonical quota accounts.
+func (s *Store) SignOrganizationPlan(ctx context.Context, orgID, planVersionID int64, effectiveAt, expiresAt *time.Time, actorID int64) (ContractInfo, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ContractInfo{}, err
+	}
+	defer tx.Rollback()
+
+	var planID int64
+	var planCode, billingMode, periodType, overflow string
+	var baseCredits, balanceCredits int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT pv.plan_id,p.code,pv.billing_mode,pv.period_type,pv.overflow_policy,pv.base_credits,pv.balance_credits
+		FROM plan_versions pv JOIN plans p ON p.id=pv.plan_id
+		WHERE pv.id=$1 AND pv.status='active' AND p.status='active'`, planVersionID).
+		Scan(&planID, &planCode, &billingMode, &periodType, &overflow, &baseCredits, &balanceCredits); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ContractInfo{}, fmt.Errorf("plan version must be active")
+		}
+		return ContractInfo{}, err
+	}
+
+	var contractID int64
+	var contractNo string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id,contract_no FROM contracts WHERE org_id=$1 AND status IN ('draft','active')
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, orgID).Scan(&contractID, &contractNo)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRowContext(ctx, `
+			INSERT INTO contracts(org_id,contract_no,billing_mode,status,effective_at,expires_at,plan_id,plan_version_id)
+			VALUES($1,$1||'-PLAN-'||$2::text,$3,'active',COALESCE($4,now()),$5,$6,$7)
+			RETURNING id,contract_no`,
+			orgID, planID, billingMode, effectiveAt, expiresAt, planID, planVersionID).Scan(&contractID, &contractNo); err != nil {
+			return ContractInfo{}, err
+		}
+	} else if err != nil {
+		return ContractInfo{}, err
+	} else if _, err := tx.ExecContext(ctx, `
+		UPDATE contracts SET billing_mode=$3,plan_id=$4,plan_version_id=$5,status='active',updated_at=now()
+		WHERE id=$1 AND org_id=$2`, contractID, orgID, billingMode, planID, planVersionID); err != nil {
+		return ContractInfo{}, err
+	}
+
+	switch billingMode {
+	case "balance":
+		if balanceCredits > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
+				VALUES($1,$2,'org',$1,'balance',$3,'one_time',$4,$5,$5,'reject',10,'active',now(),$6)
+				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
+					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
+				orgID, contractID, "plan:balance:"+planCode, "one_time", balanceCredits*1000000, expiresAt); err != nil {
+				return ContractInfo{}, err
+			}
+		}
+	case "period":
+		if baseCredits > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
+				VALUES($1,$2,'org',$1,'period_package',$3,$4,$4||':'||to_char(now(),'YYYY-MM-DD'),$5,$5,$6,20,'active',now(),$7)
+				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
+					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
+				orgID, contractID, "plan:package:"+planCode, periodType, baseCredits*1000000, overflow, expiresAt); err != nil {
+				return ContractInfo{}, err
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return ContractInfo{}, err
+	}
+	return ContractInfo{ID: contractID, OrgID: orgID, ContractNo: contractNo, BillingMode: billingMode,
+		Status: "active", PlanID: &planID, PlanVersionID: &planVersionID}, nil
+}
+
+type ContractInfo struct {
+	ID            int64  `json:"id"`
+	OrgID         int64  `json:"org_id"`
+	ContractNo    string `json:"contract_no"`
+	BillingMode   string `json:"billing_mode"`
+	Status        string `json:"status"`
+	PlanID        *int64 `json:"plan_id,omitempty"`
+	PlanVersionID *int64 `json:"plan_version_id,omitempty"`
+}

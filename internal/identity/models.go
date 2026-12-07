@@ -141,6 +141,8 @@ type Contract struct {
 	OrgID       int64      `json:"org_id"`
 	ContractNo  string     `json:"contract_no"`
 	BillingMode string     `json:"billing_mode"`
+	PlanCode    string     `json:"plan_code,omitempty"`
+	PlanModels  []string   `json:"plan_models,omitempty"`
 	Status      string     `json:"status"`
 	EffectiveAt time.Time  `json:"effective_at"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`

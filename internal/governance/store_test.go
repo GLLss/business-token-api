@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"business-token-api/internal/identity"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -206,5 +208,122 @@ func TestRatioVersionLifecycle(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("created ratio version missing from list")
+	}
+}
+
+func TestPlanVersionLifecycleAndSignOrganization(t *testing.T) {
+	database := testDatabase(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store := NewStore(database)
+
+	var creatorID, approverID int64
+	if err := database.QueryRowContext(ctx, `SELECT id FROM internal_users ORDER BY id LIMIT 1`).Scan(&creatorID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `SELECT id FROM internal_users WHERE id<>$1 ORDER BY id LIMIT 1`, creatorID).Scan(&approverID); err != nil {
+		t.Skip("needs two internal users")
+	}
+	const code = "gov-test-plan"
+	// defer LIFO: restore contract -> delete quota -> delete plan cascade.
+	defer database.ExecContext(ctx, `DELETE FROM plans WHERE code=$1`, code)
+	defer database.ExecContext(ctx, `DELETE FROM quota_accounts WHERE source_id LIKE 'plan:%gov-test-plan%'`)
+	defer database.ExecContext(ctx, `UPDATE contracts SET plan_id=NULL,plan_version_id=NULL,billing_mode='hybrid',updated_at=now() WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND plan_id IS NOT NULL`)
+
+	first, err := store.CreatePlan(ctx, code, "Governance Test Plan", "integration", "balance", PlanVersionInput{
+		BillingMode: "balance", PeriodType: "monthly", BalanceCredits: 5000000,
+		RateLimitTPS: 50, RateLimitRPM: 500, RateLimitTPM: 100000, Concurrency: 20,
+		Models: []string{"gpt-4o-mini"}, Reason: "governance test", CreatedBy: creatorID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != "draft" || first.VersionNo != 1 {
+		t.Fatalf("unexpected first version: %+v", first)
+	}
+	if _, err := store.ApprovePlanVersion(ctx, first.ID, creatorID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("self approval must fail, err=%v", err)
+	}
+	approved, err := store.ApprovePlanVersion(ctx, first.ID, approverID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != "approved" || approved.ApprovedBy == nil {
+		t.Fatalf("unexpected approved version: %+v", approved)
+	}
+	published, err := store.PublishPlanVersion(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Status != "active" {
+		t.Fatalf("expected active, got %+v", published)
+	}
+
+	second, err := store.CreatePlanVersion(ctx, PlanVersionInput{
+		PlanID: first.PlanID, BillingMode: "balance", PeriodType: "monthly", BalanceCredits: 8000000,
+		Models: []string{"gpt-4o-mini", "gpt-4o"}, Reason: "governance test v2", CreatedBy: creatorID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.VersionNo != 2 {
+		t.Fatalf("expected version no 2, got %d", second.VersionNo)
+	}
+	if _, err := store.ApprovePlanVersion(ctx, second.ID, approverID); err != nil {
+		t.Fatal(err)
+	}
+	publishedSecond, err := store.PublishPlanVersion(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publishedSecond.Status != "active" {
+		t.Fatalf("expected second active, got %+v", publishedSecond)
+	}
+	var firstStatus string
+	if err := database.QueryRowContext(ctx, `SELECT status FROM plan_versions WHERE id=$1`, first.ID).Scan(&firstStatus); err != nil {
+		t.Fatal(err)
+	}
+	if firstStatus != "retired" {
+		t.Fatalf("publishing v2 must retire v1, got %s", firstStatus)
+	}
+
+	var orgID int64
+	if err := database.QueryRowContext(ctx, `SELECT id FROM organizations ORDER BY id LIMIT 1`).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	contract, err := store.SignOrganizationPlan(ctx, orgID, second.ID, nil, nil, creatorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.PlanID == nil || contract.PlanVersionID == nil || *contract.PlanVersionID != second.ID {
+		t.Fatalf("unexpected signed contract: %+v", contract)
+	}
+	var quotaCount int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM quota_accounts WHERE org_id=$1 AND source_id LIKE 'plan:%'`, orgID).Scan(&quotaCount); err != nil {
+		t.Fatal(err)
+	}
+	if quotaCount != 1 {
+		t.Fatalf("expected one plan quota account, got %d", quotaCount)
+	}
+
+	// Runtime plan selector: signed plan code takes precedence over billing mode.
+	gatewayContract := identity.Contract{}
+	var contractNo, billingMode, planCode, planModels string
+	err = database.QueryRowContext(ctx, `
+		SELECT c.contract_no,c.billing_mode,COALESCE(p.code,''),
+		       COALESCE((SELECT array_to_string(array_agg(m.model),',') FROM plan_version_models m WHERE m.plan_version_id=pv.id),'')
+		FROM contracts c
+		LEFT JOIN plan_versions pv ON pv.id=c.plan_version_id
+		LEFT JOIN plans p ON p.id=COALESCE(c.plan_id,pv.plan_id)
+		WHERE c.org_id=$1 ORDER BY c.created_at DESC LIMIT 1`, orgID).
+		Scan(&contractNo, &billingMode, &planCode, &planModels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatewayContract.ContractNo = contractNo
+	gatewayContract.BillingMode = billingMode
+	gatewayContract.PlanCode = planCode
+	if gatewayContract.PlanCode != code {
+		t.Fatalf("expected plan selector %s, got contract %+v", code, gatewayContract)
 	}
 }

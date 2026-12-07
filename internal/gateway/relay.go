@@ -263,6 +263,9 @@ func (s *Service) prepare(ctx context.Context, apiKey, clientIP string, request 
 	if !modelAllowed(gatewayCtx.APIKey.AllowedModels, request.Model) {
 		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusForbidden, "MODEL_NOT_ALLOWED", "model is not allowed for this API key", requestID, traceID)
 	}
+	if gatewayCtx.Contract != nil && len(gatewayCtx.Contract.PlanModels) > 0 && !modelAllowed(gatewayCtx.Contract.PlanModels, request.Model) {
+		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusForbidden, "MODEL_NOT_ALLOWED", "model is not allowed for the signed plan", requestID, traceID)
+	}
 	decision, err := s.store.Route(ctx, gatewayCtx, model, clientRegion(clientIP), protocol)
 	if errors.Is(err, ErrModelProtocolUnsupported) {
 		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusBadRequest, "PROTOCOL_NOT_SUPPORTED", "model does not support request protocol", requestID, traceID)
@@ -836,6 +839,9 @@ func orgIDValue(gateway identity.GatewayContext) int64 {
 func billingMode(gateway identity.GatewayContext) string {
 	if gateway.Contract == nil {
 		return "personal"
+	}
+	if gateway.Contract.PlanCode != "" {
+		return gateway.Contract.PlanCode
 	}
 	return gateway.Contract.BillingMode
 }

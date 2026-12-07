@@ -14,6 +14,7 @@ import OpsDashboardPage from './OpsDashboard';
 import OpsFinancePage from './OpsFinance';
 import OpsModelsPage from './OpsModels';
 import OpsOrganizationsPage from './OpsOrganizations';
+import OpsPlansPage from './OpsPlans';
 import OpsRatiosPage from './OpsRatios';
 import OpsUsersPage from './OpsUsers';
 import './ops.css';
@@ -25,6 +26,7 @@ const pageMeta: Record<string, { title: string; group: string; icon: 'overview' 
   '/ops/models': { title: '模型管理', group: '运营', icon: 'models', hint: '模型上下线、配额与路由' },
   '/ops/audit': { title: '审计日志', group: '治理', icon: 'audit', hint: '操作证据与变更记录' },
   '/ops/ratios': { title: '倍率管理', group: '治理', icon: 'spark', hint: '全局、组织与场景倍率版本' },
+  '/ops/plans': { title: '套餐管理', group: '治理', icon: 'spark', hint: '套餐模板与版本发布' },
   '/ops/finance': { title: '财务与对账', group: '治理', icon: 'spark', hint: '价格审批、账务与差异' }
 };
 
@@ -151,6 +153,7 @@ function OpsWorkspaceInner() {
             {menus.some(menu => menu.path === '/ops/models') && <Route path="models" element={<OpsModelsPage token={token} />} />}
             <Route path="organizations" element={<OpsOrganizationsPage token={token} />} />
             <Route path="ratios" element={<OpsRatiosPage token={token} role={session.role} />} />
+            <Route path="plans" element={<OpsPlansPage token={token} role={session.role} />} />
             <Route path="finance" element={<OpsFinancePage token={token} role={session.role} />} />
             {menus.some(menu => menu.path === '/ops/users') && <Route path="users" element={<OpsUsersPage token={token} currentRole={session.role} currentUserID={session.user.id} currentUserType={session.user_type} />} />}
             <Route path="audit" element={<OpsAuditPage token={token} />} />

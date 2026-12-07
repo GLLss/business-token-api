@@ -405,6 +405,16 @@ ALTER TABLE contracts
 - 旧 `user_subscriptions`/`plan_entitlements` 与新组织套餐并存易混淆——**本期内旧表只读不动**，M4 统一收口。
 - 合同事件外部调用方（业务系统）需同步传 plan_version_id，需与外部确认字段名。
 
+### 完成记录
+
+- **状态**：已完成（2026-12-07，M3 第 3 次实施）。
+- **实现**：迁移 `0018_plan_versions`（plans 升级组织级壳 + plan_versions / plan_version_models / plan_version_seat_templates + contracts 绑定套餐版本，存量套餐自动回填 v1 active）；governance 套餐版本生命周期（创建/自审批拒绝/他人审批/发布归档旧版/停用）与 `SignOrganizationPlan`（签约联动生成 balance/period quota_accounts）；七个运营 API（plans/plan-versions/审批/发布/停用/组织签约，全部审计）；运行时真实化——`AuthenticateGatewayKey` 携带 `PlanCode`/`PlanModels` 并用 `LEAST` 套餐限流覆盖组织默认值，relay `planSelector` 优先套餐编码，套餐模型范围在 prepare 阶段强制校验；前端新增 `OpsPlans.tsx` 套餐管理页（版本列表/提交新版本/审批/发布/停用）并挂菜单，客户管理页新增"签约套餐"操作。
+- **验证证据**：
+  - `TestPlanVersionLifecycleAndSignOrganization`（真实 PostgreSQL，count=2 连跑无残留）：v1 draft→自审批 409→他人审批→发布 active→v2 发布后 v1 retired→组织签约→quota_accounts 生成→合同 PlanCode 断言，全部通过。
+  - `TestPlanSelectorPrefersSignedPlanCode`：planSelector 优先 PlanCode、无套餐回落 billing_mode。
+  - HTTP 冒烟（18080）：创建套餐（模型范围+限流）→ 审批 → 发布 → 组织 1 签约 → 数据库验证合同绑定 m3-smoke-plan v1 且 quota_accounts 生成 3,000,000 credits；冒烟数据已清理并恢复原合同。
+  - 迁移 `up → down → up` 通过；`make test`、`go vet ./...`、`npm run build` 全部通过。
+
 ---
 
 ## 5. M4：席位权益与 Coding Plan 落地

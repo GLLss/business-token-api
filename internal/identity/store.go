@@ -612,6 +612,7 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 	if gateway.APIKey.OrgID != nil {
 		var contractID, contractOrgID int64
 		var contractExpires sql.NullTime
+		var planCode, planModels string
 		var seatEffective, seatExpires sql.NullTime
 		var seatType, seatProject, seatStatus string
 		var seatTPS, seatRPM, seatTPM, seatConcurrency int64
@@ -621,10 +622,14 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 		gateway.Contract = contract
 		err = s.db.QueryRowContext(ctx, `
 			SELECT o.id,o.code,o.name,o.timezone,o.status,o.risk_level,
-			       o.rate_limit_per_second,o.rate_limit_per_minute,o.rate_limit_tpm,o.concurrency_limit,
+			       LEAST(o.rate_limit_per_second,COALESCE(pv.rate_limit_tps,o.rate_limit_per_second)),
+			       LEAST(o.rate_limit_per_minute,COALESCE(pv.rate_limit_rpm,o.rate_limit_per_minute)),
+			       LEAST(o.rate_limit_tpm,COALESCE(pv.rate_limit_tpm,o.rate_limit_tpm)),
+			       LEAST(o.concurrency_limit,COALESCE(pv.concurrency_limit,o.concurrency_limit)),
 			       m.role,
 			       COALESCE(c.id,0),COALESCE(c.org_id,0),COALESCE(c.contract_no,''),COALESCE(c.billing_mode,''),
 			       COALESCE(c.status,''),c.effective_at,c.expires_at,
+			       COALESCE(p.code,''),COALESCE((SELECT array_to_string(array_agg(pvm.model),',') FROM plan_version_models pvm WHERE pvm.plan_version_id=pv.id),''),
 			       COALESCE(s.seat_type,''),COALESCE(s.project_id,''),COALESCE(s.status,''),
 			       s.effective_at,s.expires_at,
 			       COALESCE(s.rate_limit_per_second,0),COALESCE(s.rate_limit_per_minute,0),
@@ -635,6 +640,8 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 			JOIN org_users m ON m.org_id=o.id AND m.user_id=$2
 			LEFT JOIN contracts c ON c.org_id=o.id AND c.status='active'
 				AND c.effective_at<=now() AND (c.expires_at IS NULL OR c.expires_at>now())
+			LEFT JOIN plan_versions pv ON pv.id=c.plan_version_id AND pv.status='active'
+			LEFT JOIN plans p ON p.id=COALESCE(c.plan_id,pv.plan_id) AND p.status='active'
 			LEFT JOIN seats s ON s.id=$3 AND s.org_id=o.id
 			WHERE o.id=$1`, *gateway.APIKey.OrgID, gateway.APIKey.UserID, seatID).
 			Scan(
@@ -644,6 +651,7 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 				&gateway.Role,
 				&contractID, &contractOrgID, &contract.ContractNo, &contract.BillingMode,
 				&contract.Status, &contract.EffectiveAt, &contractExpires,
+				&planCode, &planModels,
 				&seatType, &seatProject, &seatStatus, &seatEffective, &seatExpires,
 				&seatTPS, &seatRPM, &seatTPM, &seatConcurrency,
 				&allowedCIDRs,
@@ -653,6 +661,8 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 		}
 		contract.ID = contractID
 		contract.OrgID = contractOrgID
+		contract.PlanCode = planCode
+		contract.PlanModels = splitModels(planModels)
 		if contractExpires.Valid {
 			v := contractExpires.Time
 			contract.ExpiresAt = &v

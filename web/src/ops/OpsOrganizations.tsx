@@ -18,6 +18,7 @@ import {
   useToast
 } from './components';
 import { request } from '../lib/api';
+import { Modal } from './components';
 import type { ItemsResponse, OpsOrganization, OpsOrganizationMember } from './types';
 
 export default function OpsOrganizationsPage({ token }: { token: string }) {
@@ -33,6 +34,10 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
   const [newName, setNewName] = useState('');
   const [newTimezone, setNewTimezone] = useState('Asia/Shanghai');
   const [adminEmail, setAdminEmail] = useState('');
+  const [showSignPlan, setShowSignPlan] = useState(false);
+  const [signPlanVersionID, setSignPlanVersionID] = useState('');
+  const [signing, setSigning] = useState(false);
+  const planVersions = useOpsRequest<ItemsResponse<{ id: number; plan_name: string; plan_code: string; version_no: number; billing_mode: string; status: string }>>(showSignPlan ? '/api/ops/plan-versions' : null, token);
   const [memberEmail, setMemberEmail] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -119,6 +124,25 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
     notify({ tone: 'success', title: '成员清单已导出', message: `${filteredMembers.length} 位真实用户` });
   };
 
+  const signPlan = async () => {
+    if (!selected || !signPlanVersionID) return;
+    setSigning(true);
+    try {
+      await request(`/api/ops/organizations/${selected.id}/contract`, {
+        method: 'POST',
+        body: JSON.stringify({ plan_version_id: Number(signPlanVersionID) })
+      }, token);
+      notify({ tone: 'success', title: '套餐签约成功', message: `${selected.name} 已绑定所选套餐版本。` });
+      setShowSignPlan(false);
+      setSignPlanVersionID('');
+      await organizations.reload();
+    } catch (cause) {
+      notify({ tone: 'danger', title: '签约失败', message: cause instanceof Error ? cause.message : '请稍后重试' });
+    } finally {
+      setSigning(false);
+    }
+  };
+
   return (
     <div className="ops-page">
       <PageHeader
@@ -128,6 +152,7 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
         actions={<>
           <Button compact onClick={() => { void organizations.reload(); if (selectedID) void members.reload(); }}><Icon name="refresh" size={14} />刷新</Button>
           <Button compact tone="primary" onClick={() => setShowCreate(current => !current)}><Icon name="plus" size={14} />新建客户</Button>
+          {selected && <Button compact onClick={() => setShowSignPlan(true)}><Icon name="plus" size={14} />签约套餐</Button>}
           <Button compact onClick={exportMembers} disabled={!selected}><Icon name="download" size={14} />导出成员</Button>
         </>}
       />
@@ -208,6 +233,27 @@ export default function OpsOrganizationsPage({ token }: { token: string }) {
           </div>
         </Panel>
       )}
+
+      <Modal
+        open={showSignPlan}
+        title="签约套餐"
+        description="为当前客户绑定已发布的套餐版本，绑定后网关按套餐限流与模型范围执行。"
+        onClose={() => setShowSignPlan(false)}
+        footer={<>
+          <Button compact onClick={() => setShowSignPlan(false)} disabled={signing}>取消</Button>
+          <Button compact tone="primary" disabled={signing || !signPlanVersionID} onClick={signPlan}>确认签约</Button>
+        </>}
+      >
+        <label className="ops-field"><span>选择已发布套餐版本</span>
+          <select value={signPlanVersionID} onChange={event => setSignPlanVersionID(event.target.value)}>
+            <option value="">选择套餐版本</option>
+            {(planVersions.data?.items ?? []).filter(item => item.status === 'active').map(item => (
+              <option key={item.id} value={item.id}>{item.plan_name} · v{item.version_no} · {item.billing_mode}</option>
+            ))}
+          </select>
+        </label>
+        {selected && <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>签约对象</strong><p>{selected.name} · {selected.code} · 现合同 {selected.contract_no || '未签约'}</p></div></div>}
+      </Modal>
     </div>
   );
 }

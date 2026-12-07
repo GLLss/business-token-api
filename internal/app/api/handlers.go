@@ -189,6 +189,13 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/customers", listCustomers(governanceStore))
 	ops.GET("/customers/:id", customerDetail(governanceStore))
 	ops.GET("/plans", planCatalog(governanceStore))
+	ops.GET("/plan-versions", planVersionList(governanceStore))
+	ops.POST("/plans", requirePermission("operations:price:submit"), createPlan(governanceStore, store))
+	ops.POST("/plans/:id/versions", requirePermission("operations:price:submit"), createPlanVersion(governanceStore, store))
+	ops.POST("/plan-versions/:id/approve", requirePermission("operations:price:approve"), approvePlanVersion(governanceStore, store))
+	ops.POST("/plan-versions/:id/publish", requirePermission("operations:price:publish"), publishPlanVersion(governanceStore, store))
+	ops.POST("/plans/:id/disable", requirePermission("operations:price:publish"), disablePlan(governanceStore, store))
+	ops.POST("/organizations/:id/contract", requirePermission("operations:customer:write"), signOrganizationPlan(governanceStore, store))
 	ops.GET("/ratio-versions", ratioVersions(governanceStore))
 	ops.GET("/ratio-schedules", ratioScheduleList(governanceStore))
 	ops.GET("/holiday-calendars", holidayCalendarList(governanceStore))
@@ -1339,12 +1346,253 @@ func members(store *governance.Store, identityStore *identity.Store) gin.Handler
 
 func planCatalog(store *governance.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		items, err := store.ListPlanCatalog(c.Request.Context())
+		items, err := store.ListPlans(c.Request.Context())
 		if err != nil {
 			errorResponse(c, http.StatusInternalServerError, "load plans failed")
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func planVersionList(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		planID, err := strconv.ParseInt(c.DefaultQuery("plan_id", "0"), 10, 64)
+		if err != nil || planID < 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid plan id")
+			return
+		}
+		items, err := store.ListPlanVersions(c.Request.Context(), planID)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load plan versions failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+	}
+}
+
+func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool) {
+	request := struct {
+		PlanID         int64    `json:"plan_id" binding:"required,min=1"`
+		BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid"`
+		PeriodType     string   `json:"period_type" binding:"omitempty,oneof=monthly quarterly yearly custom"`
+		ValidityDays   *int64   `json:"validity_days" binding:"omitempty,min=1,max=36500"`
+		BaseCredits    int64    `json:"base_credits" binding:"min=0"`
+		BalanceCredits int64    `json:"balance_credits" binding:"min=0"`
+		OverflowPolicy string   `json:"overflow_policy" binding:"omitempty,oneof=reject downgrade organizational_pool booster"`
+		RateLimitTPS   int64    `json:"rate_limit_tps" binding:"min=0"`
+		RateLimitRPM   int64    `json:"rate_limit_rpm" binding:"min=0"`
+		RateLimitTPM   int64    `json:"rate_limit_tpm" binding:"min=0"`
+		Concurrency    int64    `json:"concurrency_limit" binding:"min=0"`
+		Models         []string `json:"models" binding:"omitempty,dive,max=64"`
+		SeatTemplates  []struct {
+			SeatType           string `json:"seat_type" binding:"required,oneof=api coding_plan"`
+			SceneRatioSelector string `json:"scene_ratio_selector" binding:"omitempty,max=64"`
+			FiveHourCredits    int64  `json:"five_hour_credits" binding:"min=0"`
+			WeeklyCredits      int64  `json:"weekly_credits" binding:"min=0"`
+			MonthlyCredits     int64  `json:"monthly_credits" binding:"min=0"`
+			RateLimitTPS       int64  `json:"rate_limit_tps" binding:"min=0"`
+			RateLimitRPM       int64  `json:"rate_limit_rpm" binding:"min=0"`
+			RateLimitTPM       int64  `json:"rate_limit_tpm" binding:"min=0"`
+			Concurrency        int64  `json:"concurrency_limit" binding:"min=0"`
+			OverflowPolicy     string `json:"overflow_policy" binding:"omitempty,oneof=reject downgrade organizational_pool booster"`
+		} `json:"seat_templates" binding:"omitempty,dive"`
+		Reason string `json:"reason" binding:"required,max=256"`
+	}{}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		errorResponse(c, http.StatusBadRequest, "invalid plan version request")
+		return governance.PlanVersionInput{}, false
+	}
+	if request.PeriodType == "" {
+		request.PeriodType = "monthly"
+	}
+	if request.OverflowPolicy == "" {
+		request.OverflowPolicy = "reject"
+	}
+	input := governance.PlanVersionInput{
+		PlanID: request.PlanID, BillingMode: request.BillingMode, PeriodType: request.PeriodType,
+		ValidityDays: request.ValidityDays, BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits,
+		OverflowPolicy: request.OverflowPolicy, RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM,
+		RateLimitTPM: request.RateLimitTPM, Concurrency: request.Concurrency, Models: request.Models,
+		Reason: request.Reason,
+	}
+	for _, seat := range request.SeatTemplates {
+		overflow := seat.OverflowPolicy
+		if overflow == "" {
+			overflow = "reject"
+		}
+		input.SeatTemplates = append(input.SeatTemplates, governance.PlanVersionSeatTemplate{
+			SeatType: seat.SeatType, SceneRatioSelector: seat.SceneRatioSelector, FiveHourCredits: seat.FiveHourCredits,
+			WeeklyCredits: seat.WeeklyCredits, MonthlyCredits: seat.MonthlyCredits, RateLimitTPS: seat.RateLimitTPS,
+			RateLimitRPM: seat.RateLimitRPM, RateLimitTPM: seat.RateLimitTPM, ConcurrencyLimit: seat.Concurrency,
+			OverflowPolicy: overflow,
+		})
+	}
+	return input, true
+}
+
+func createPlan(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := struct {
+			Code           string   `json:"code" binding:"required,min=2,max=64"`
+			Name           string   `json:"name" binding:"required,max=128"`
+			Description    string   `json:"description" binding:"omitempty,max=512"`
+			BillingMode    string   `json:"billing_mode" binding:"required,oneof=balance period seat hybrid"`
+			PeriodType     string   `json:"period_type" binding:"omitempty,oneof=monthly quarterly yearly custom"`
+			ValidityDays   *int64   `json:"validity_days" binding:"omitempty,min=1,max=36500"`
+			BaseCredits    int64    `json:"base_credits" binding:"min=0"`
+			BalanceCredits int64    `json:"balance_credits" binding:"min=0"`
+			OverflowPolicy string   `json:"overflow_policy" binding:"omitempty,oneof=reject downgrade organizational_pool booster"`
+			RateLimitTPS   int64    `json:"rate_limit_tps" binding:"min=0"`
+			RateLimitRPM   int64    `json:"rate_limit_rpm" binding:"min=0"`
+			RateLimitTPM   int64    `json:"rate_limit_tpm" binding:"min=0"`
+			Concurrency    int64    `json:"concurrency_limit" binding:"min=0"`
+			Models         []string `json:"models" binding:"omitempty,dive,max=64"`
+			Reason         string   `json:"reason" binding:"required,max=256"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid plan request")
+			return
+		}
+		if request.PeriodType == "" {
+			request.PeriodType = "monthly"
+		}
+		if request.OverflowPolicy == "" {
+			request.OverflowPolicy = "reject"
+		}
+		input := governance.PlanVersionInput{
+			BillingMode: request.BillingMode, PeriodType: request.PeriodType, ValidityDays: request.ValidityDays,
+			BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits, OverflowPolicy: request.OverflowPolicy,
+			RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM, RateLimitTPM: request.RateLimitTPM,
+			Concurrency: request.Concurrency, Models: request.Models, Reason: request.Reason,
+		}
+		session := current(c)
+		input.CreatedBy = session.User.ID
+		item, err := store.CreatePlan(c.Request.Context(), request.Code, request.Name, request.Description, request.BillingMode, input)
+		if err != nil {
+			errorResponse(c, http.StatusConflict, "create plan failed")
+			return
+		}
+		auditOperation(auditStore, session, "plan", item.PlanID, "create", map[string]any{"code": request.Code, "version_id": item.ID})
+		c.JSON(http.StatusCreated, gin.H{"item": item})
+	}
+}
+
+func createPlanVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid plan id")
+			return
+		}
+		input, ok := parsePlanVersionRequest(c)
+		if !ok {
+			return
+		}
+		input.PlanID = id
+		session := current(c)
+		item, err := store.CreatePlanVersion(c.Request.Context(), input)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "create plan version failed")
+			return
+		}
+		auditOperation(auditStore, session, "plan_version", item.ID, "create", map[string]any{"plan_id": id})
+		c.JSON(http.StatusCreated, gin.H{"item": item})
+	}
+}
+
+func approvePlanVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid plan version id")
+			return
+		}
+		session := current(c)
+		item, err := store.ApprovePlanVersion(c.Request.Context(), id, session.User.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "plan version requires a different approver")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "approve plan version failed")
+			return
+		}
+		auditOperation(auditStore, session, "plan_version", item.ID, "approve", map[string]any{"plan_id": item.PlanID})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func publishPlanVersion(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid plan version id")
+			return
+		}
+		session := current(c)
+		item, err := store.PublishPlanVersion(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusConflict, "plan version must be approved")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "publish plan version failed")
+			return
+		}
+		auditOperation(auditStore, session, "plan_version", item.ID, "publish", map[string]any{"plan_id": item.PlanID})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func disablePlan(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid plan id")
+			return
+		}
+		session := current(c)
+		item, err := store.DisablePlan(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				errorResponse(c, http.StatusNotFound, "plan not found")
+				return
+			}
+			errorResponse(c, http.StatusInternalServerError, "disable plan failed")
+			return
+		}
+		auditOperation(auditStore, session, "plan", item.ID, "disable", nil)
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func signOrganizationPlan(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		request := struct {
+			PlanVersionID int64      `json:"plan_version_id" binding:"required,min=1"`
+			EffectiveAt   *time.Time `json:"effective_at"`
+			ExpiresAt     *time.Time `json:"expires_at"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid organization contract request")
+			return
+		}
+		session := current(c)
+		item, err := store.SignOrganizationPlan(c.Request.Context(), orgID, request.PlanVersionID, request.EffectiveAt, request.ExpiresAt, session.User.ID)
+		if err != nil {
+			errorResponse(c, http.StatusConflict, err.Error())
+			return
+		}
+		auditOperation(auditStore, session, "organization", orgID, "sign_plan", map[string]any{
+			"plan_version_id": request.PlanVersionID, "contract_no": item.ContractNo,
+		})
+		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }
 
