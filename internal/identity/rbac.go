@@ -44,7 +44,8 @@ var roleMenus = map[string][]Menu{
 		{Title: "客户管理", Path: "/ops/organizations"},
 		{Title: "审计日志", Path: "/ops/audit"},
 		{Title: "倍率管理", Path: "/ops/ratios"},
-		{Title: "套餐管理", Path: "/ops/plans"},
+		{Title: "Coding Plan", Path: "/ops/coding-plans"},
+		{Title: "Token Plan", Path: "/ops/token-plans"},
 		{Title: "财务与对账", Path: "/ops/finance"},
 	},
 }
@@ -95,7 +96,8 @@ func opsMenus(includeUsers bool) []Menu {
 		Menu{Title: "系统用户", Path: "/ops/system-users"},
 		Menu{Title: "审计日志", Path: "/ops/audit"},
 		Menu{Title: "倍率管理", Path: "/ops/ratios"},
-		Menu{Title: "套餐管理", Path: "/ops/plans"},
+		Menu{Title: "Coding Plan", Path: "/ops/coding-plans"},
+		Menu{Title: "Token Plan", Path: "/ops/token-plans"},
 		Menu{Title: "财务与对账", Path: "/ops/finance"},
 	)
 	return menus

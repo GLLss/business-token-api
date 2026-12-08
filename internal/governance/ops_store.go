@@ -20,7 +20,7 @@ type OpsDashboardSummary struct {
 	P95LatencyChange         float64 `json:"p95_latency_change"`
 	ActiveOrganizations      int64   `json:"active_organizations"`
 	ActiveOrganizationsTrend float64 `json:"active_organizations_change"`
-	CreditsConsumed          int64   `json:"credits_consumed"`
+	CreditsConsumed          float64 `json:"credits_consumed"`
 	CreditsChange            float64 `json:"credits_change"`
 }
 
@@ -166,7 +166,7 @@ func (s *Store) OpsDashboard(ctx context.Context, rangeName string, from, until 
 	current.SuccessRateChange = percentChange(current.SuccessRate, previous.SuccessRate)
 	current.P95LatencyChange = percentChange(current.P95LatencyMS, previous.P95LatencyMS)
 	current.ActiveOrganizationsTrend = percentChange(float64(current.ActiveOrganizations), float64(previous.ActiveOrganizations))
-	current.CreditsChange = percentChange(float64(current.CreditsConsumed), float64(previous.CreditsConsumed))
+	current.CreditsChange = percentChange(current.CreditsConsumed, previous.CreditsConsumed)
 	result.Summary = current
 
 	if bucket != "hour" && bucket != "day" {

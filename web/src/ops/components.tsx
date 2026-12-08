@@ -410,7 +410,7 @@ export function Checkbox({ checked, indeterminate, disabled, onChange, label }: 
   );
 }
 
-export function Modal({ open, title, description, children, footer, onClose, width = 480 }: {
+export function Modal({ open, title, description, children, footer, onClose, width = 480, className = '' }: {
   open: boolean;
   title: string;
   description?: string;
@@ -418,6 +418,7 @@ export function Modal({ open, title, description, children, footer, onClose, wid
   footer?: ReactNode;
   onClose: () => void;
   width?: number;
+  className?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -430,7 +431,7 @@ export function Modal({ open, title, description, children, footer, onClose, wid
   if (!open) return null;
   return (
     <div className="ops-overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="ops-modal" role="dialog" aria-modal="true" aria-labelledby="ops-modal-title" tabIndex={-1} ref={panel} style={{ width }}>
+      <div className={`ops-modal ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby="ops-modal-title" tabIndex={-1} ref={panel} style={{ width }}>
         <header><div><h2 id="ops-modal-title">{title}</h2>{description && <p>{description}</p>}</div><IconButton label="关闭" onClick={onClose}><Icon name="close" size={15} /></IconButton></header>
         {children && <div className="ops-modal-body">{children}</div>}
         {footer && <footer>{footer}</footer>}

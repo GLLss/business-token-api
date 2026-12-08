@@ -1398,7 +1398,8 @@ func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool)
 			Concurrency        int64  `json:"concurrency_limit" binding:"min=0"`
 			OverflowPolicy     string `json:"overflow_policy" binding:"omitempty,oneof=reject downgrade organizational_pool booster"`
 		} `json:"seat_templates" binding:"omitempty,dive"`
-		Reason string `json:"reason" binding:"required,max=256"`
+		Reason    string `json:"reason" binding:"required,max=256"`
+		Immediate bool   `json:"immediate"`
 	}{}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		errorResponse(c, http.StatusBadRequest, "invalid plan version request")
@@ -1420,7 +1421,7 @@ func parsePlanVersionRequest(c *gin.Context) (governance.PlanVersionInput, bool)
 		ValidityDays: request.ValidityDays, BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits,
 		OverflowPolicy: request.OverflowPolicy, RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM,
 		RateLimitTPM: request.RateLimitTPM, Concurrency: request.Concurrency, Models: request.Models,
-		Reason: request.Reason,
+		Reason: request.Reason, Immediate: request.Immediate,
 	}
 	for _, seat := range request.SeatTemplates {
 		overflow := seat.OverflowPolicy
@@ -1503,13 +1504,23 @@ func createPlanVersion(store *governance.Store, auditStore *identity.Store) gin.
 			return
 		}
 		input.PlanID = id
+		input.CreatedBy = current(c).User.ID
+		if input.Immediate && input.BillingMode != "coding_plan" && input.BillingMode != "token_plan" {
+			errorResponse(c, http.StatusBadRequest, "immediate plan versions are only supported for coding_plan and token_plan")
+			return
+		}
 		session := current(c)
-		item, err := store.CreatePlanVersion(c.Request.Context(), input)
+		var item governance.PlanVersion
+		if input.Immediate {
+			item, err = store.CreatePlanVersionImmediate(c.Request.Context(), input)
+		} else {
+			item, err = store.CreatePlanVersion(c.Request.Context(), input)
+		}
 		if err != nil {
 			errorResponse(c, http.StatusInternalServerError, "create plan version failed")
 			return
 		}
-		auditOperation(auditStore, session, "plan_version", item.ID, "create", map[string]any{"plan_id": id})
+		auditOperation(auditStore, session, "plan_version", item.ID, "create", map[string]any{"plan_id": id, "immediate": input.Immediate})
 		c.JSON(http.StatusCreated, gin.H{"item": item})
 	}
 }

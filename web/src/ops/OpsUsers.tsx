@@ -151,7 +151,7 @@ export default function OpsUsersPage({ token }: { token: string }) {
         )}
 
         {activeUsers.loading && !activeUsers.data ? <LoadingRows columns={8} /> : activeUsers.error ? <ErrorState message={activeUsers.error} onRetry={activeUsers.reload} /> : filtered.length === 0 ? <EmptyState title="没有匹配的用户" description="修改搜索词、角色或状态筛选。" /> : (
-          <TableShell footer={<><span>显示 {filtered.length} / {activeUsers.data?.items.length ?? 0} 个外部账号</span><span>系统账号请在“运营 / 系统用户”中管理</span></>}>
+          <TableShell footer={<><span>显示 {filtered.length} / {activeUsers.data?.items.length ?? 0} 个外部账号</span><span>系统账号请在“治理 / 系统用户”中管理</span></>}>
             <table className="ops-table">
               <thead><tr>
                 <th className="checkbox-col"><Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onChange={toggleAll} label="选择全部用户" /></th>
@@ -199,7 +199,7 @@ export default function OpsUsersPage({ token }: { token: string }) {
             <span>所属客户</span>
             <strong>{roleUser.organization || '—'}</strong>
           </div>
-          <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>外部用户</strong><p>外部用户使用客户控制台权限，系统账号请在“运营 / 系统用户”中管理。</p></div></div>
+          <div className="ops-callout"><Icon name="lock" size={15} /><div><strong>外部用户</strong><p>外部用户使用客户控制台权限，系统账号请在“治理 / 系统用户”中管理。</p></div></div>
         </div>}
       </Drawer>
     </div>

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func testDatabase(t *testing.T) *sql.DB {
@@ -29,6 +31,38 @@ func testDatabase(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { database.Close() })
 	return database
+}
+
+func TestOpsSummaryScansNumericCredits(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	from := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`SELECT COUNT\(\*\),`).
+		WithArgs(from, until).
+		WillReturnRows(sqlmock.NewRows([]string{"requests", "success", "p95_latency_ms"}).
+			AddRow(int64(2), int64(1), 750.0))
+	mock.ExpectQuery(`SELECT COUNT\(DISTINCT l\.org_id\)`).
+		WithArgs(from, until).
+		WillReturnRows(sqlmock.NewRows([]string{"active_organizations"}).AddRow(int64(1)))
+	mock.ExpectQuery(`SELECT COALESCE\(SUM\(l\.cost_credits_micro\),0\)::numeric/1000000`).
+		WithArgs(from, until).
+		WillReturnRows(sqlmock.NewRows([]string{"credits_consumed"}).AddRow("123.456"))
+
+	summary, err := NewStore(database).opsSummary(context.Background(), from, until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.CreditsConsumed != 123.456 {
+		t.Fatalf("expected 123.456 credits, got %v", summary.CreditsConsumed)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFinanceCenterMatchesLedger(t *testing.T) {

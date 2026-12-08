@@ -68,6 +68,18 @@ func TestMenusFollowRole(t *testing.T) {
 	}
 }
 
+func TestOpsPlanMenusAreSplitByProduct(t *testing.T) {
+	for _, role := range []string{RoleOpsSuperAdmin, RoleOpsAdmin, RoleOpsFinanceAdmin} {
+		menus := Menus(role)
+		if !containsMenu(menus, "/ops/coding-plans") || !containsMenu(menus, "/ops/token-plans") {
+			t.Fatalf("expected %s to see split Coding Plan and Token Plan menus", role)
+		}
+		if containsMenu(menus, "/ops/plans") {
+			t.Fatalf("expected %s not to see the old combined plan menu", role)
+		}
+	}
+}
+
 func TestOpsMenusStayInsideOpsWorkspace(t *testing.T) {
 	for _, role := range []string{RoleOpsSuperAdmin, RoleOpsAdmin, RoleOpsFinanceAdmin} {
 		for _, menu := range Menus(role) {

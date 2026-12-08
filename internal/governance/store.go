@@ -1336,6 +1336,7 @@ type PlanVersionInput struct {
 	SeatTemplates  []PlanVersionSeatTemplate
 	Reason         string
 	CreatedBy      int64
+	Immediate      bool
 }
 
 type PlanShell struct {
@@ -1516,6 +1517,47 @@ func (s *Store) CreatePlanVersion(ctx context.Context, input PlanVersionInput) (
 		return PlanVersion{}, err
 	}
 	return s.getPlanVersion(ctx, versionID)
+}
+
+func (s *Store) CreatePlanVersionImmediate(ctx context.Context, input PlanVersionInput) (PlanVersion, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	defer tx.Rollback()
+	versionID, err := insertPlanVersion(ctx, tx, input)
+	if err != nil {
+		return PlanVersion{}, err
+	}
+	if err := activatePlanVersionTx(ctx, tx, versionID); err != nil {
+		return PlanVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PlanVersion{}, err
+	}
+	return s.getPlanVersion(ctx, versionID)
+}
+
+func activatePlanVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) error {
+	var planID int64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE plan_versions SET status='active'
+		WHERE id=$1
+		RETURNING plan_id`, versionID).Scan(&planID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plan_versions SET status='retired' WHERE plan_id=$1 AND status='active' AND id<>$2`, planID, versionID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE plans
+		SET current_version_no=source.version_no,
+		    tier=source.tier
+		FROM (SELECT version_no,tier FROM plan_versions WHERE id=$2) source
+		WHERE plans.id=$1`, planID, versionID); err != nil {
+		return err
+	}
+	return nil
 }
 
 func insertPlanVersion(ctx context.Context, tx *sql.Tx, input PlanVersionInput) (int64, error) {

@@ -3612,3 +3612,187 @@
   background: var(--ops-primary-soft, #eff6ff) !important;
 }
 
+
+/* Coding Plan tables: keep row actions available while scrolling horizontally. */
+.ops-plan-table {
+  min-width: 1080px;
+}
+
+.ops-plan-table th.action-col,
+.ops-plan-table td.action-col {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  width: 150px;
+  background: var(--ops-surface);
+  box-shadow: -1px 0 0 var(--ops-border-soft);
+}
+
+.ops-plan-table th.action-col {
+  z-index: 3;
+  background: color-mix(in srgb, var(--ops-surface-alt) 70%, transparent);
+}
+
+.ops-plan-table tbody tr:hover td.action-col {
+  background: var(--ops-raised);
+}
+
+.ops-plan-history-table {
+  min-width: 1080px;
+}
+
+/* Coding Plan editor: grouped, compact layout instead of one flat form. */
+.ops-plan-editor-modal {
+  width: min(100%, 920px) !important;
+  max-height: min(860px, calc(100vh - 40px)) !important;
+}
+
+.ops-plan-editor-modal > header {
+  padding: 20px 24px 16px;
+}
+
+.ops-plan-editor-modal > header p {
+  color: var(--ops-text-secondary);
+  font-size: 13px;
+}
+
+.ops-plan-editor-modal > footer {
+  position: sticky;
+  bottom: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--ops-surface);
+  box-shadow: 0 -1px 0 var(--ops-border-soft);
+}
+
+.ops-plan-editor-note {
+  color: var(--ops-muted);
+  font-size: 12px;
+}
+
+.ops-plan-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ops-plan-editor {
+  display: grid;
+  gap: 14px;
+}
+
+.ops-editor-section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--ops-border-soft);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ops-surface-alt) 42%, var(--ops-surface));
+}
+
+.ops-editor-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ops-editor-section-head h3 {
+  margin: 0;
+  color: var(--ops-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ops-editor-section-head p {
+  margin: 3px 0 0;
+  color: var(--ops-muted);
+  font-size: 12px;
+}
+
+.ops-editor-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--ops-primary) 28%, var(--ops-border));
+  border-radius: 999px;
+  background: var(--ops-primary-soft, #eff6ff);
+  color: var(--ops-primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ops-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ops-editor-span-full {
+  grid-column: 1 / -1;
+}
+
+.ops-editor-credits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ops-editor-credits .ops-field {
+  padding: 12px;
+  border: 1px solid var(--ops-border-soft);
+  border-radius: 8px;
+  background: var(--ops-surface);
+}
+
+.ops-editor-credits .ops-field span {
+  color: var(--ops-text-secondary);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.ops-editor-credits .ops-field small {
+  color: var(--ops-muted);
+  font-size: 11px;
+}
+
+.ops-editor-single {
+  grid-template-columns: minmax(0, 420px);
+}
+
+.ops-editor-section .ops-field span {
+  font-size: 13px;
+}
+
+.ops-editor-section .ops-field input,
+.ops-editor-section .ops-field select {
+  min-height: 38px;
+  border-radius: 7px;
+}
+
+@media (max-width: 900px) {
+  .ops-editor-grid,
+  .ops-editor-credits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ops-plan-editor-modal > footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ops-plan-editor-actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 620px) {
+  .ops-editor-grid,
+  .ops-editor-credits {
+    grid-template-columns: 1fr;
+  }
+
+}
