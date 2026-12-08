@@ -51,10 +51,12 @@ export default function SystemHealth() {
           <h1>系统健康度</h1>
           <p>近 {rangeName === '30d' ? '30' : '7'} 天调用质量与流式连接状态</p>
         </div>
-        <select value={rangeName} onChange={event => setRangeName(event.target.value)} className="health-range">
-          <option value="7d">近 7 天</option>
-          <option value="30d">近 30 天</option>
-        </select>
+        <div className="page-head-actions">
+          <select value={rangeName} onChange={event => setRangeName(event.target.value)} className="health-range" aria-label="健康度周期">
+            <option value="7d">近 7 天</option>
+            <option value="30d">近 30 天</option>
+          </select>
+        </div>
       </div>
       {error && <p className="form-error">{error}</p>}
       <div className="metric-grid">
@@ -63,7 +65,7 @@ export default function SystemHealth() {
         <Card><span className="metric-label">首 Token P95</span><strong className="metric-value">{report?.first_token_p95 ? Math.round(report.first_token_p95) : '--'}</strong><span className="metric-trend">毫秒</span></Card>
         <Card><span className="metric-label">Decode 速度</span><strong className="metric-value">{report?.decode_tokens_per_second ? Math.round(report.decode_tokens_per_second) : '--'}</strong><span className="metric-trend">tokens/s</span></Card>
       </div>
-      <h2>流式连接监控</h2>
+      <div className="section-heading"><h2>流式连接监控</h2></div>
       <Card>
         <div className="health-row">
           <StatusPill status={metrics && metrics.active > 0 ? 'pass' : 'pass'} label={`活跃流 ${metrics?.active ?? 0}`} />
@@ -73,7 +75,7 @@ export default function SystemHealth() {
         </div>
         <p className="muted">Redis lease TTL 5 分钟；连接峰值 {metrics?.peak ?? 0}。</p>
       </Card>
-      <h2>请求量与延迟</h2>
+      <div className="section-heading"><h2>请求量与延迟</h2></div>
       <Card>
         <div className="health-chart">
           {report?.daily.map(point => (
@@ -85,7 +87,7 @@ export default function SystemHealth() {
         </div>
         {!report?.daily.length && <p className="muted">暂无健康趋势数据</p>}
       </Card>
-      <h2>状态分布</h2>
+      <div className="section-heading"><h2>状态分布</h2></div>
       <Card>
         <table className="data-table">
           <thead><tr><th>状态</th><th>请求数</th></tr></thead>

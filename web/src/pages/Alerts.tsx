@@ -40,13 +40,13 @@ export default function Alerts() {
       <input value={duration} onChange={event => setDuration(event.target.value)} inputMode="numeric" placeholder="持续时间/分钟" required />
       <button type="submit" className="primary">创建</button>
     </form></Card>
-    <h2>告警规则</h2><Card><table className="data-table"><thead><tr><th>名称</th><th>指标</th><th>阈值</th><th>持续</th><th>状态</th><th>操作</th></tr></thead><tbody>
+    <div className="section-heading"><h2>告警规则</h2></div><Card><table className="data-table"><thead><tr><th>名称</th><th>指标</th><th>阈值</th><th>持续</th><th>状态</th><th>操作</th></tr></thead><tbody>
       {rules.map(rule => <tr key={rule.id}><td>{rule.name}</td><td>{metricLabels[rule.metric]}</td><td>{rule.threshold}</td><td>{rule.duration_minutes} 分钟</td><td>{rule.enabled ? '启用' : '停用'}</td><td><button type="button" onClick={() => toggle(rule)}>{rule.enabled ? '停用' : '启用'}</button></td></tr>)}
     </tbody></table>{!rules.length && <p className="muted">暂无告警规则</p>}</Card>
-    <h2>触发记录</h2><Card><table className="data-table"><thead><tr><th>时间</th><th>规则</th><th>指标</th><th>值</th><th>状态</th></tr></thead><tbody>
+    <div className="section-heading"><h2>触发记录</h2></div><Card><table className="data-table"><thead><tr><th>时间</th><th>规则</th><th>指标</th><th>值</th><th>状态</th></tr></thead><tbody>
       {events.map(item => <tr key={item.id}><td>{new Date(item.triggered_at).toLocaleString()}</td><td>{item.name}</td><td>{metricLabels[item.metric]}</td><td>{item.value}</td><td>{item.status}</td></tr>)}
     </tbody></table>{!events.length && <p className="muted">暂无触发记录</p>}</Card>
-    <h2>通知</h2><Card><table className="data-table"><thead><tr><th>时间</th><th>标题</th><th>内容</th></tr></thead><tbody>
+    <div className="section-heading"><h2>通知</h2></div><Card><table className="data-table"><thead><tr><th>时间</th><th>标题</th><th>内容</th></tr></thead><tbody>
       {notifications.map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.title}</td><td>{item.body}</td></tr>)}
     </tbody></table>{!notifications.length && <p className="muted">暂无通知</p>}</Card>
   </div>;

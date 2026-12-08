@@ -19,9 +19,11 @@ export default function Analysis() {
   return (
     <div className="page">
       <div className="page-head"><div><h1>深度分析</h1><p>按模型、Key 与席位下钻用量</p></div>
-        <select className="health-range" value={dimension} onChange={event => setDimension(event.target.value)}>
-          {Object.entries(labels).map(([value, title]) => <option key={value} value={value}>{title}分析</option>)}
-        </select>
+        <div className="page-head-actions">
+          <select className="health-range" value={dimension} onChange={event => setDimension(event.target.value)} aria-label="分析维度">
+            {Object.entries(labels).map(([value, title]) => <option key={value} value={value}>{title}分析</option>)}
+          </select>
+        </div>
       </div>
       {error && <p className="form-error">{error}</p>}
       <Card title={`指标范围：${report ? `${new Date(report.from).toLocaleString()} 至 ${new Date(report.until).toLocaleString()}` : '最近 30 天'}`}>

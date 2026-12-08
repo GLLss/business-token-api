@@ -29,7 +29,7 @@ export default function FinanceCenter() {
   return (
     <div className="page">
       <div className="page-head"><div><h1>财务中心</h1><p>余额、账单、订单与充值明细</p></div>
-        <button type="button" className="primary" onClick={download}>导出 CSV</button>
+        <div className="page-head-actions"><button type="button" className="secondary" onClick={download}>导出 CSV</button><button type="button" className="secondary" onClick={load}>刷新</button></div>
       </div>
       {error && <p className="form-error">{error}</p>}
       <div className="metric-grid">
@@ -38,18 +38,18 @@ export default function FinanceCenter() {
         <Card><span className="metric-label">冻结（元）</span><strong className="metric-value">{((center?.balance.frozen_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">预扣与待结算</span></Card>
         <Card><span className="metric-label">可用余额（元）</span><strong className="metric-value">{((center?.balance.available_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">账实一致</span></Card>
       </div>
-      <h2>费用账单</h2><Card>
+      <div className="section-heading"><h2>费用账单</h2></div><Card>
         <table className="data-table"><thead><tr><th>账期</th><th>费用</th><th>请求数</th></tr></thead><tbody>
           {center?.bills.map(item => <tr key={item.period_start}><td>{item.period_start.slice(0, 7)}</td><td>¥{(item.cost_cny_micro / 1_000_000).toFixed(2)}</td><td>{item.requests}</td></tr>)}
         </tbody></table>
         {!center?.bills.length && <p className="muted">当前账期暂无账单</p>}
       </Card>
-      <h2>订单</h2><Card>
+      <div className="section-heading"><h2>订单</h2></div><Card>
         <table className="data-table"><thead><tr><th>订单号</th><th>金额</th><th>状态</th><th>外部单号</th></tr></thead><tbody>
           {center?.orders.map(item => <tr key={item.order_no}><td>{item.order_no}</td><td>{item.amount}</td><td>{item.status}</td><td>{item.external_id ?? '--'}</td></tr>)}
         </tbody></table>
       </Card>
-      <h2>充值明细</h2><Card>
+      <div className="section-heading"><h2>充值明细</h2></div><Card>
         <table className="data-table"><thead><tr><th>订单号</th><th>金额</th><th>状态</th><th>同步状态</th></tr></thead><tbody>
           {center?.recharges.map(item => <tr key={item.order_no}><td>{item.order_no}</td><td>{item.amount}</td><td>{item.status}</td><td>{item.sync_status}</td></tr>)}
         </tbody></table>

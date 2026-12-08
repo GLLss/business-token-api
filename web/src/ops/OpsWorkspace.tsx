@@ -96,13 +96,13 @@ function OpsWorkspaceInner() {
       <header className="ops-topbar">
         <div className="ops-topbar-left">
           <div className="ops-brand">
-            <span className="ops-brand-symbol"><span /><span /></span>
-            <div><strong>ARC</strong><span>AI Operations</span></div>
+            <span className="ops-brand-symbol">A</span>
+            <div><strong>ARC</strong><span>运营控制台</span></div>
           </div>
           <IconButton label={mobileOpen ? '关闭导航' : '打开导航'} className="ops-mobile-menu" onClick={() => setMobileOpen(value => !value)}><Icon name="panel" size={17} /></IconButton>
         </div>
         <div className="ops-topbar-right">
-          <span className="ops-env"><i />PROD</span>
+          <span className="ops-env"><i />生产</span>
           <div className="ops-menu-wrap">
             <IconButton label="通知" onClick={() => notify({ tone: 'neutral', title: '暂无新的高优先级通知', message: '待办事项已汇总在运营概览。' })}><Icon name="bell" size={16} /></IconButton>
           </div>
@@ -125,7 +125,7 @@ function OpsWorkspaceInner() {
         {mobileOpen && <button type="button" className="ops-mobile-scrim" aria-label="关闭导航" onClick={() => setMobileOpen(false)} />}
         <aside className={`ops-sidebar${mobileOpen ? ' mobile-open' : ''}`}>
           <div className="ops-sidebar-top">
-            <div className="ops-breadcrumb"><span>AI Operations</span><i>/</i><strong>{current.title}</strong></div>
+            <div className="ops-breadcrumb"><span>运营控制台</span><i>/</i><strong>{current.title}</strong></div>
             <IconButton label={collapsed ? '展开导航' : '折叠导航'} className="ops-desktop-menu" onClick={() => setCollapsed(value => !value)}><Icon name="panel" size={17} /></IconButton>
           </div>
           <nav aria-label="运营平台导航">
@@ -141,11 +141,11 @@ function OpsWorkspaceInner() {
           </nav>
           <div className="ops-sidebar-footer">
             <div className="ops-health-card">
-              <span className="ops-health-orbit"><i /><i /><i /></span>
+              <span className="ops-health-dot" />
               <div><strong>{platformStatus === 'pass' ? '平台运行正常' : platformStatus === 'warn' ? '依赖状态异常' : '正在检查状态'}</strong><span>API · PostgreSQL · Redis</span></div>
             </div>
             <button type="button" className="ops-sidebar-version" onClick={() => notify({ tone: 'neutral', title: '环境信息', message: 'Production · v2026.12.04' })}>
-              <span><Icon name="server" size={14} />Production</span>
+              <span><Icon name="server" size={14} />生产环境</span>
               <small>v2026.12.04</small>
             </button>
           </div>

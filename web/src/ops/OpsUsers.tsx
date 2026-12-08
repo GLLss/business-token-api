@@ -118,7 +118,7 @@ export default function OpsUsersPage({ token }: { token: string }) {
         meta={<span className="ops-count-badge tabular">{activeUsers.data?.items.length ?? 0} 个外部账号</span>}
         actions={<>
           <Button compact onClick={exportUsers}><Icon name="download" size={14} />导出</Button>
-          <Button compact tone="primary" onClick={() => { void activeUsers.reload(); notify({ tone: 'neutral', title: '用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
+          <Button compact onClick={() => { void activeUsers.reload(); notify({ tone: 'neutral', title: '用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 

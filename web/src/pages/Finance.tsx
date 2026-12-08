@@ -33,6 +33,7 @@ export default function Finance() {
           <h1>财务总览</h1>
           <p>账期：{overview ? `${new Date(overview.month_start).toLocaleDateString()} 至 ${new Date(overview.month_end).toLocaleDateString()}` : '--'}</p>
         </div>
+        <div className="page-head-actions"><button type="button" className="secondary" onClick={load}>刷新</button></div>
       </div>
       {error && <p className="form-error">{error}</p>}
       <div className="metric-grid">
@@ -41,7 +42,7 @@ export default function Finance() {
         <Card><span className="metric-label">冻结（元）</span><strong className="metric-value">{((overview?.balance.frozen_micro_yuan ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">预扣与待结算</span></Card>
         <Card><span className="metric-label">月消费金额（元）</span><strong className="metric-value">{((overview?.month_consumed ?? 0) / 1_000_000).toFixed(2)}</strong><span className="metric-trend">API 按量消费</span></Card>
       </div>
-      <h2>月账单概览</h2>
+      <div className="section-heading"><h2>月账单概览</h2></div>
       <Card>
         <table className="data-table">
           <thead><tr><th>项目</th><th>金额</th></tr></thead>
@@ -53,7 +54,7 @@ export default function Finance() {
           </tbody>
         </table>
       </Card>
-      <h2>账务流水</h2>
+      <div className="section-heading"><h2>账务流水</h2></div>
       <Card>
         <table className="data-table">
           <thead><tr><th>时间</th><th>事件</th><th>类型</th><th>Credits</th><th>余额</th></tr></thead>

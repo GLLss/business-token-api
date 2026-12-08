@@ -112,7 +112,7 @@ export default function OpsFinancePage({ token, role }: { token: string; role: s
         meta={<span className="ops-count-badge tabular">{openDifferences} 待处理</span>}
         actions={<>
           <Button compact onClick={exportFinance}><Icon name="download" size={14} />导出</Button>
-          <Button compact tone="primary" onClick={() => { void runs.reload(); void differences.reload(); notify({ tone: 'neutral', title: '财务数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
+          <Button compact onClick={() => { void runs.reload(); void differences.reload(); notify({ tone: 'neutral', title: '财务数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 

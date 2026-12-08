@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { request } from '../lib/api';
 import {
   Button,
@@ -6,6 +6,7 @@ import {
   ErrorState,
   Icon,
   LoadingRows,
+  PageHeader,
   Panel,
   SearchInput,
   StatusTag,
@@ -190,9 +191,6 @@ function rateSummary(version?: PlanVersion): string {
 export default function OpsCodingPlansPage({ token, role }: { token: string; role: string }) {
   const notify = useToast();
 
-  useEffect(() => {
-    document.body.removeAttribute('theme-mode');
-  }, []);
   const [tab, setTab] = useState<PlanTab>('plans');
   const [historySearch, setHistorySearch] = useState('');
   const [editingPlan, setEditingPlan] = useState<PlanShell | null>(null);
@@ -366,21 +364,21 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
   };
 
   const planColumns: any[] = [
-    { title: '编码', dataIndex: 'code', width: 180, render: (value: string) => <span className="plan-code">{value}</span> },
-    { title: '名称', dataIndex: 'name', width: 240, render: (value: string, row: PlanRow) => (
+    { title: '编码', dataIndex: 'code', width: 140, render: (value: string) => <span className="plan-code">{value}</span> },
+    { title: '名称', dataIndex: 'name', width: 210, render: (value: string, row: PlanRow) => (
         <div className="plan-name-cell"><strong>{value}</strong><span>{row.description || '—'}</span></div>
       ) },
-    { title: '级别 / 周期', width: 150, render: (_: unknown, row: PlanRow) => row.version ? `${tierLabels[row.version.tier] ?? row.version.tier} · ${periodLabels[row.version.period_type] ?? row.version.period_type}` : '—' },
-    { title: '席位权益', width: 240, render: (_: unknown, row: PlanRow) => seatSummary(row.version) },
-    { title: '限流', width: 240, render: (_: unknown, row: PlanRow) => rateSummary(row.version) },
-    { title: '当前版本', dataIndex: 'current_version_no', width: 110, render: (value: number) => <span className="plan-version">v{value}</span> },
-    { title: '状态', dataIndex: 'status', width: 110, render: (value: string) => (
+    { title: '级别 / 周期', width: 130, render: (_: unknown, row: PlanRow) => row.version ? `${tierLabels[row.version.tier] ?? row.version.tier} · ${periodLabels[row.version.period_type] ?? row.version.period_type}` : '—' },
+    { title: '席位权益', width: 210, render: (_: unknown, row: PlanRow) => seatSummary(row.version) },
+    { title: '限流', width: 220, render: (_: unknown, row: PlanRow) => rateSummary(row.version) },
+    { title: '当前版本', dataIndex: 'current_version_no', width: 90, render: (value: number) => <span className="plan-version">v{value}</span> },
+    { title: '状态', dataIndex: 'status', width: 90, render: (value: string) => (
         <StatusTag status={value === 'active' ? 'success' : 'danger'} label={value === 'active' ? '启用' : '停用'} />
       ) },
-    { title: '操作', dataIndex: 'actions', width: 158, fixed: 'right', align: 'right', render: (_: unknown, row: PlanRow) => (
+    { title: '操作', dataIndex: 'actions', width: 140, fixed: 'right', align: 'right', render: (_: unknown, row: PlanRow) => (
         <Space>
-          <SemiButton size="small" disabled={!canEdit || !row.version} onClick={() => openEdit(row)}>编辑</SemiButton>
-          <SemiButton size="small" type="danger" theme="light" disabled={!canDisable || row.status !== 'active'} onClick={() => setPendingDisable(row)}>停用</SemiButton>
+          <SemiButton size="small" className="plan-row-action" disabled={!canEdit || !row.version} onClick={() => openEdit(row)}>编辑</SemiButton>
+          <SemiButton size="small" className="plan-row-action plan-row-action-danger" disabled={!canDisable || row.status !== 'active'} onClick={() => setPendingDisable(row)}>停用</SemiButton>
         </Space>
       ) }
   ];
@@ -403,6 +401,11 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
 
   return (
     <div className="ops-page coding-plan-page">
+      <PageHeader
+        title="Coding Plan"
+        description="管理编码订阅套餐、三窗口公平使用额度与版本记录。"
+        meta={<span className="ops-count-badge">{codingPlans.length} 个套餐</span>}
+      />
       <div className="ops-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'plans'} className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}>套餐列表 <span>{codingPlans.length}</span></button>
         <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>版本记录 <span>{codingVersions.length}</span></button>
@@ -412,8 +415,8 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
         <Card className="plan-console-card" bodyStyle={{ padding: 0 }}>
           <div className="plan-console-actions">
             <Space>
-              <SemiButton icon={<IconPlus />} theme="solid" disabled={!canEdit} onClick={openCreate}>新增套餐</SemiButton>
-              <SemiButton icon={<Icon name="refresh" size={14} />} theme="light" type="primary" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
+              <SemiButton icon={<Icon name="refresh" size={14} />} className="plan-secondary-action" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
+              <SemiButton icon={<IconPlus />} theme="solid" className="plan-primary-action" disabled={!canEdit} onClick={openCreate}>新增套餐</SemiButton>
             </Space>
           </div>
           {plans.error ? <div className="plan-console-error"><ErrorState message={plans.error} onRetry={plans.reload} /></div> :
@@ -426,7 +429,7 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
                   rowKey="id"
                   loading={tableLoading}
                   pagination={false}
-                  scroll={{ x: 1400 }}
+                  scroll={{ x: 1230 }}
                   empty={<EmptyState title="暂无 Coding Plan" description="点击右上角新增套餐，创建后立即生效。" />}
                 />
               )}
@@ -437,7 +440,7 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
         <Card className="plan-console-card" bodyStyle={{ padding: 0 }}>
           <div className="plan-console-actions plan-console-actions-history">
             <SearchInput value={historySearch} onChange={setHistorySearch} placeholder="搜索套餐编码" />
-            <SemiButton icon={<Icon name="refresh" size={14} />} theme="light" type="primary" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
+            <SemiButton icon={<Icon name="refresh" size={14} />} className="plan-secondary-action" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
           </div>
           {versions.error ? <div className="plan-console-error"><ErrorState message={versions.error} onRetry={versions.reload} /></div> :
             tableLoading ? <LoadingRows columns={9} /> : (

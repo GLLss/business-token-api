@@ -68,10 +68,13 @@ export default function RequestLogs() {
       <div className="page-head">
         <div>
           <h1>请求明细</h1>
-          <p>非流式模型调用记录</p>
+          <p>查看模型调用状态、耗时与 Token 消耗</p>
+        </div>
+        <div className="page-head-actions">
+          <button type="button" className="secondary" onClick={load}>刷新</button>
         </div>
       </div>
-      <Card title="筛选">
+      <div className="page-toolbar">
         <form className="filter-grid" onSubmit={submit}>
           <input value={model} onChange={event => setModel(event.target.value)} placeholder="模型" />
           <select value={status} onChange={event => setStatus(event.target.value)}>
@@ -85,9 +88,9 @@ export default function RequestLogs() {
           </select>
           <button type="submit" className="primary">查询</button>
         </form>
-        {error && <p className="form-error">{error}</p>}
-      </Card>
-      <h2>调用列表</h2>
+      </div>
+      {error && <p className="form-error">{error}</p>}
+      <div className="section-heading"><h2>调用列表</h2><span className="muted">{items.length} 条记录</span></div>
       <Card>
         <table className="data-table clickable">
           <thead>

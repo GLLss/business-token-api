@@ -79,10 +79,10 @@ export default function OpsDashboardPage({ token, canManageModels }: { token: st
       <PageHeader
         title="运营概览"
         description="实时掌握调用、客户与平台风险。"
-        meta={<span className="ops-live-badge"><i />LIVE</span>}
+        meta={<span className="ops-live-badge"><i />实时</span>}
         actions={<>
           <Button compact onClick={exportRequests}><Icon name="download" size={14} />导出</Button>
-          <Button compact tone="primary" onClick={refresh}><Icon name="refresh" size={14} />刷新</Button>
+          <Button compact onClick={refresh}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 

@@ -72,7 +72,7 @@ export default function OrgSettings() {
   };
 
   return <div className="page">
-    <div className="page-head"><div><h1>客户组织设置</h1><p>B端客户的安全策略与真实用户角色</p></div></div>
+    <div className="page-head"><div><h1>组织设置</h1><p>配置企业安全策略并管理成员角色</p></div></div>
     {error && <p className="form-error">{error}</p>}{saved && <p className="muted">设置已保存，变更已写入审计日志</p>}
     {!organizations.length ? <Card><p className="muted">当前账号没有客户组织上下文。个人 API Key 不继承组织设置。</p></Card> : <>
       <Card title="组织上下文">
@@ -90,7 +90,7 @@ export default function OrgSettings() {
           <button type="submit" className="primary" disabled={role !== 'admin'}>{role === 'admin' ? '保存安全设置' : '仅管理员可保存'}</button>
         </form>
       </Card>
-      <h2>成员与角色</h2>
+      <div className="section-heading"><h2>成员与角色</h2></div>
       <Card><table className="data-table"><thead><tr><th>姓名</th><th>邮箱</th><th>角色</th><th>状态</th></tr></thead><tbody>
         {members.map(member => <tr key={member.id}><td>{member.display_name}</td><td>{member.email}</td><td>{member.role === 'admin' ? '管理员' : '成员'}</td><td>{member.status}</td></tr>)}
       </tbody></table>{!members.length && <p className="muted">暂无成员</p>}</Card>

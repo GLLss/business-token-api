@@ -52,8 +52,8 @@ export default function OpsAuditPage({ token }: { token: string }) {
         description="查看高风险操作、角色变更与配置发布证据。"
         meta={<span className="ops-count-badge tabular">{audits.data?.items.length ?? 0} 条近期记录</span>}
         actions={<>
+          <Button compact onClick={exportAudits}><Icon name="download" size={14} />导出</Button>
           <Button compact onClick={() => { void audits.reload(); notify({ tone: 'neutral', title: '审计记录已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
-          <Button compact tone="primary" onClick={exportAudits}><Icon name="download" size={14} />导出</Button>
         </>}
       />
 

@@ -96,7 +96,7 @@ export default function OpsSystemUsersPage({ token, currentRole, currentUserID, 
         meta={<span className="ops-count-badge tabular">{users.data?.items.length ?? 0} 个系统账号</span>}
         actions={<>
           <Button compact onClick={exportUsers}><Icon name="download" size={14} />导出</Button>
-          <Button compact tone="primary" onClick={() => { void users.reload(); notify({ tone: 'neutral', title: '系统用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
+          <Button compact onClick={() => { void users.reload(); notify({ tone: 'neutral', title: '系统用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 

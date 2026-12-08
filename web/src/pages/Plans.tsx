@@ -43,9 +43,11 @@ export default function Plans() {
       <div className="page-head">
         <div>
           <h1>额度与套餐</h1>
-          <p>{overview ? `${overview.plan.name} · ${overview.plan.code}` : '套餐加载中'}</p>
+          <p>{overview ? `当前套餐：${overview.plan.name} · ${overview.plan.code}` : '正在加载套餐信息'}</p>
         </div>
-        <button type="button" className="primary" onClick={load}>刷新</button>
+        <div className="page-head-actions">
+          <button type="button" className="secondary" onClick={load}>刷新</button>
+        </div>
       </div>
       {error && <p className="form-error">{error}</p>}
       {overview?.warning && <Card><div className="health-row"><StatusPill status="warn" label={overview.warning} /></div></Card>}
@@ -55,8 +57,8 @@ export default function Plans() {
         <Card><span className="metric-label">套餐价格</span><strong className="metric-value">{overview?.plan.price_credits ?? 0}</strong><span className="metric-trend">credits / 周期</span></Card>
         <Card><span className="metric-label">溢出策略</span><strong className="metric-value">{overview?.plan.overflow_policy === 'pay_as_you_go' ? '按量付费' : '余额不足拒绝'}</strong><span className="metric-trend">到期：{overview?.plan.expires_at ? new Date(overview.plan.expires_at).toLocaleDateString() : '--'}</span></Card>
       </div>
-      <h2>周期权益</h2>
-      <Card>
+      <div className="section-heading"><h2>周期权益</h2><span className="muted">按 5 小时、周、月窗口发放</span></div>
+      <Card className="table-panel">
         <table className="data-table">
           <thead><tr><th>周期</th><th>总量</th><th>剩余</th><th>重置时间</th><th>使用率</th></tr></thead>
           <tbody>
@@ -72,14 +74,14 @@ export default function Plans() {
         </table>
         {!overview?.entitlements.length && <p className="muted">等待 Worker 发放当前周期权益</p>}
       </Card>
-      <h2>加油包</h2>
-      <Card>
+      <div className="section-heading"><h2>加油包</h2><span className="muted">套餐额度之外的补充额度</span></div>
+      <Card className="table-panel">
         <table className="data-table"><thead><tr><th>名称</th><th>总量</th><th>剩余</th><th>到期</th></tr></thead><tbody>
           {overview?.boosters.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.total_credits}</td><td>{item.remaining_credits}</td><td>{item.expires_at ? new Date(item.expires_at).toLocaleString() : '--'}</td></tr>)}
         </tbody></table>
         {!overview?.boosters.length && <p className="muted">暂无加油包</p>}
       </Card>
-      <h2>席位额度</h2>
+      <div className="section-heading"><h2>席位额度</h2><span className="muted">按绑定席位查看剩余权益</span></div>
       <Card>
         {overview?.seats.map(seat => (
           <div key={seat.id} className="quota-card">
