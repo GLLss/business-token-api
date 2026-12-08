@@ -1,6 +1,6 @@
 .ops-root,
 .ops-toast-stack {
-  --ops-bg: #f1f4f8;
+  --ops-bg: #f7f9fc;
   --ops-surface: #ffffff;
   --ops-surface-alt: #f8fafc;
   --ops-raised: #f1f4f7;
@@ -3795,4 +3795,491 @@
     grid-template-columns: 1fr;
   }
 
+}
+
+/* New-api-inspired Coding Plan form */
+.coding-plan-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px 24px;
+  background: var(--ops-bg);
+}
+
+.plan-form-card.semi-card {
+  overflow: hidden;
+  border: 1px solid var(--ops-border-soft);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+}
+
+.plan-form-card .semi-card-body {
+  padding: 16px;
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.plan-card-head > div:last-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan-card-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.plan-card-desc {
+  color: var(--ops-muted);
+  font-size: 12px;
+}
+
+.plan-form-card .semi-form-field {
+  margin-bottom: 0;
+}
+
+.coding-plan-sheet-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.coding-plan-confirm {
+  display: grid;
+  gap: 8px;
+  color: var(--ops-text-secondary);
+}
+
+.coding-plan-confirm strong {
+  color: var(--ops-text);
+}
+
+.coding-plan-confirm p {
+  margin: 0;
+}
+
+.coding-plan-confirm span {
+  color: var(--ops-muted);
+  font-size: 13px;
+}
+
+.coding-plan-confirm-badge {
+  justify-self: start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ops-primary-soft);
+  color: var(--ops-primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Coding Plan console uses new-api-like light cards and Semi tables. */
+.coding-plan-page .plan-console-card.semi-card {
+  overflow: hidden;
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 12px 36px -24px rgba(16, 24, 40, 0.32);
+}
+
+.coding-plan-page .plan-console-error {
+  padding: 12px 24px;
+}
+
+.coding-plan-page .plan-console-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-height: 62px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--ops-border-soft);
+}
+
+.coding-plan-page .plan-console-actions + .semi-table-container {
+  border-top: 0;
+}
+
+.coding-plan-page .plan-console-actions-history {
+  justify-content: space-between;
+}
+
+.coding-plan-page .plan-console-table .semi-table-thead > tr > th {
+  height: 46px;
+  padding: 10px 16px;
+  background: var(--ops-surface-alt);
+  color: var(--ops-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.coding-plan-page .plan-console-table .semi-table-tbody > tr > td {
+  height: 58px;
+  padding: 12px 16px;
+  color: var(--ops-text-secondary);
+  vertical-align: middle;
+}
+
+.coding-plan-page .plan-console-table .semi-table-tbody > tr:hover > td {
+  background: var(--ops-raised);
+}
+
+.coding-plan-page .plan-console-table .semi-table-cell {
+  overflow: visible;
+}
+
+.coding-plan-page .plan-console-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--ops-border-soft);
+  color: var(--ops-muted);
+  font-size: 12px;
+}
+
+.coding-plan-page .plan-code {
+  padding: 3px 8px;
+  border: 1px solid var(--ops-border);
+  border-radius: 7px;
+  background: var(--ops-surface-alt);
+  color: var(--ops-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.coding-plan-page .plan-name-cell {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.coding-plan-page .plan-name-cell strong {
+  color: var(--ops-text);
+  font-size: 14px;
+}
+
+.coding-plan-page .plan-name-cell span {
+  overflow: hidden;
+  color: var(--ops-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coding-plan-page .plan-version {
+  color: var(--ops-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.coding-plan-page .plan-muted {
+  color: var(--ops-muted);
+}
+
+/* Keep Semi overlays and form cards explicitly light. */
+.semi-modal .semi-modal-content,
+.semi-sidesheet-content,
+.semi-sidesheet-inner-body,
+.semi-sidesheet-inner-header,
+.semi-sidesheet-inner-footer {
+  background: #fff !important;
+  color: #101828 !important;
+}
+
+.coding-plan-form {
+  background: var(--ops-bg);
+  color: #101828;
+}
+
+.plan-form-card.semi-card {
+  border: 1px solid #e5eaf1;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px -18px rgba(16, 24, 40, 0.32);
+}
+
+.plan-card-title {
+  color: #101828;
+}
+
+.plan-card-desc {
+  color: #667085;
+}
+
+.coding-plan-confirm {
+  color: #475467;
+}
+
+.coding-plan-confirm strong {
+  color: #101828;
+}
+
+.coding-plan-confirm span {
+  color: #667085;
+}
+
+/* Coding Plan uses a compact typographic scale. */
+.coding-plan-page {
+  font-size: 13px;
+}
+
+.coding-plan-page .ops-page-head {
+  min-height: 48px;
+}
+
+.coding-plan-page .ops-page-head h1 {
+  font-size: 21px;
+  line-height: 28px;
+}
+
+.coding-plan-page .ops-page-head p {
+  font-size: 13px;
+}
+
+.coding-plan-page .ops-tabs button {
+  height: 38px;
+  font-size: 14px;
+}
+
+.coding-plan-page .ops-tabs button span {
+  height: 18px;
+  font-size: 11px;
+}
+
+.coding-plan-page .ops-tab-group {
+  display: inline-flex;
+}
+
+.coding-plan-page .ops-tabs button.active {
+  font-weight: 660;
+}
+
+.coding-plan-page .plan-console-table .semi-table-thead > tr > th {
+  height: 40px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+.coding-plan-page .plan-console-actions {
+  min-height: 52px;
+  padding: 10px 14px;
+}
+
+.coding-plan-page .plan-console-table .semi-table-tbody > tr > td {
+  height: 50px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.coding-plan-page .plan-name-cell strong {
+  font-size: 13px;
+}
+
+.coding-plan-page .plan-console-footer {
+  padding: 10px 20px;
+  font-size: 11px;
+}
+
+.coding-plan-page .semi-button {
+  font-size: 13px;
+}
+
+/* Side sheets and dialogs are portaled outside the page wrapper. */
+.coding-plan-sheet,
+.coding-plan-confirm-modal {
+  font-size: 13px;
+}
+
+.coding-plan-sheet .semi-sidesheet-inner-title,
+.coding-plan-confirm-modal .semi-modal-title {
+  font-size: 16px;
+}
+
+.coding-plan-sheet .semi-form,
+.coding-plan-sheet .semi-form-field,
+.coding-plan-sheet .semi-input,
+.coding-plan-sheet .semi-select,
+.coding-plan-sheet .semi-textarea,
+.coding-plan-sheet .plan-card-desc,
+.coding-plan-confirm-modal .semi-modal-body {
+  font-size: 13px;
+}
+
+.coding-plan-sheet .plan-card-title {
+  font-size: 15px;
+}
+
+.coding-plan-sheet .plan-card-desc {
+  font-size: 12px;
+}
+
+.coding-plan-sheet .semi-button,
+.coding-plan-confirm-modal .semi-button {
+  font-size: 13px;
+}
+
+/* Shared operations console style derived from Coding / Token Plan pages. */
+.ops-root {
+  --ops-radius: 8px;
+  --ops-radius-sm: 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ops-root .ops-page {
+  padding: 20px 24px 36px;
+}
+
+.ops-root .ops-page-head {
+  min-height: 48px;
+  margin-bottom: 16px;
+}
+
+.ops-root .ops-page-head h1 {
+  font-size: 21px;
+  line-height: 28px;
+}
+
+.ops-root .ops-page-head p {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ops-root .ops-panel {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  background: var(--ops-surface);
+  box-shadow: 0 12px 36px -24px rgba(16, 24, 40, 0.32);
+}
+
+.ops-root .ops-panel-head {
+  min-height: 52px;
+  padding: 12px 20px;
+}
+
+.ops-root .ops-panel-head h2 {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.ops-root .ops-panel-head p {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ops-root .ops-button {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.ops-root .ops-button-compact {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+
+.ops-root .ops-tabs {
+  margin-bottom: 12px;
+}
+
+.ops-root .ops-tabs button {
+  height: 38px;
+  font-size: 14px;
+}
+
+.ops-root .ops-tabs button span {
+  height: 18px;
+  font-size: 11px;
+}
+
+.ops-root .ops-tabs button.active {
+  font-weight: 660;
+}
+
+.ops-root .ops-table {
+  font-size: 13px;
+}
+
+.ops-root .ops-table th {
+  height: 40px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+.ops-root .ops-table td {
+  height: 50px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.ops-root .ops-table-toolbar {
+  min-height: 52px;
+  padding: 10px 20px;
+}
+
+.ops-root .ops-table-footer {
+  min-height: 40px;
+  padding: 10px 20px;
+  font-size: 12px;
+}
+
+.ops-root .ops-search-input {
+  height: 34px;
+  border-radius: 6px;
+}
+
+.ops-root .ops-search-input input {
+  font-size: 13px;
+}
+
+.ops-root .ops-select {
+  height: 34px;
+  border-radius: 6px;
+}
+
+.ops-root .ops-select select {
+  font-size: 13px;
+}
+
+.ops-root .ops-form-grid {
+  gap: 12px;
+}
+
+.ops-root .ops-field span {
+  font-size: 12px;
+}
+
+.ops-root .ops-field input,
+.ops-root .ops-field select {
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.ops-root .ops-field textarea {
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.ops-root .ops-modal {
+  border-radius: 10px;
+}
+
+.ops-root .ops-modal h2,
+.ops-root .ops-drawer h2 {
+  font-size: 16px;
+}
+
+.ops-root .ops-modal-body,
+.ops-root .ops-drawer-body {
+  font-size: 13px;
+}
+
+.ops-root .ops-status {
+  font-size: 11px;
 }

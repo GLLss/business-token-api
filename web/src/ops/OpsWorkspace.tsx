@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { request } from '../lib/api';
@@ -14,8 +14,8 @@ import OpsDashboardPage from './OpsDashboard';
 import OpsFinancePage from './OpsFinance';
 import OpsModelsPage from './OpsModels';
 import OpsOrganizationsPage from './OpsOrganizations';
-import OpsCodingPlansPage from './OpsCodingPlans';
-import OpsTokenPlansPage from './OpsTokenPlans';
+const OpsCodingPlansPage = lazy(() => import('./OpsCodingPlans'));
+const OpsTokenPlansPage = lazy(() => import('./OpsTokenPlans'));
 import OpsRatiosPage from './OpsRatios';
 import OpsSystemUsersPage from './OpsSystemUsers';
 import OpsUsersPage from './OpsUsers';
@@ -157,8 +157,8 @@ function OpsWorkspaceInner() {
             {menus.some(menu => menu.path === '/ops/models') && <Route path="models" element={<OpsModelsPage token={token} />} />}
             <Route path="organizations" element={<OpsOrganizationsPage token={token} />} />
             <Route path="ratios" element={<OpsRatiosPage token={token} role={session.role} />} />
-            <Route path="coding-plans" element={<OpsCodingPlansPage key="coding-plans" token={token} role={session.role} />} />
-            <Route path="token-plans" element={<OpsTokenPlansPage key="token-plans" token={token} role={session.role} />} />
+            <Route path="coding-plans" element={<Suspense fallback={<div className="ops-page">加载 Coding Plan...</div>}><OpsCodingPlansPage key="coding-plans" token={token} role={session.role} /></Suspense>} />
+            <Route path="token-plans" element={<Suspense fallback={<div className="ops-page">加载 Token Plan...</div>}><OpsTokenPlansPage key="token-plans" token={token} role={session.role} /></Suspense>} />
             <Route path="plans" element={<Navigate to="/ops/coding-plans" replace />} />
             <Route path="finance" element={<OpsFinancePage token={token} role={session.role} />} />
             {menus.some(menu => menu.path === '/ops/users') && <Route path="users" element={<OpsUsersPage token={token} />} />}

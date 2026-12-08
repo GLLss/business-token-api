@@ -1458,6 +1458,19 @@ func createPlan(store *governance.Store, auditStore *identity.Store) gin.Handler
 			Concurrency    int64    `json:"concurrency_limit" binding:"min=0"`
 			Models         []string `json:"models" binding:"omitempty,dive,max=64"`
 			Reason         string   `json:"reason" binding:"required,max=256"`
+			Immediate      bool     `json:"immediate"`
+			SeatTemplates  []struct {
+				SeatType           string `json:"seat_type" binding:"required,oneof=api coding_plan token_plan"`
+				SceneRatioSelector string `json:"scene_ratio_selector" binding:"omitempty,max=64"`
+				FiveHourCredits    int64  `json:"five_hour_credits" binding:"min=0"`
+				WeeklyCredits      int64  `json:"weekly_credits" binding:"min=0"`
+				MonthlyCredits     int64  `json:"monthly_credits" binding:"min=0"`
+				RateLimitTPS       int64  `json:"rate_limit_tps" binding:"min=0"`
+				RateLimitRPM       int64  `json:"rate_limit_rpm" binding:"min=0"`
+				RateLimitTPM       int64  `json:"rate_limit_tpm" binding:"min=0"`
+				Concurrency        int64  `json:"concurrency_limit" binding:"min=0"`
+				OverflowPolicy     string `json:"overflow_policy" binding:"omitempty,oneof=reject downgrade organizational_pool booster"`
+			} `json:"seat_templates" binding:"omitempty,dive"`
 		}{}
 		if err := c.ShouldBindJSON(&request); err != nil {
 			errorResponse(c, http.StatusBadRequest, "invalid plan request")
@@ -1479,6 +1492,23 @@ func createPlan(store *governance.Store, auditStore *identity.Store) gin.Handler
 			BaseCredits: request.BaseCredits, BalanceCredits: request.BalanceCredits, OverflowPolicy: request.OverflowPolicy,
 			RateLimitTPS: request.RateLimitTPS, RateLimitRPM: request.RateLimitRPM, RateLimitTPM: request.RateLimitTPM,
 			Concurrency: request.Concurrency, Models: request.Models, Reason: request.Reason,
+			Immediate: request.Immediate,
+		}
+		for _, seat := range request.SeatTemplates {
+			overflow := seat.OverflowPolicy
+			if overflow == "" {
+				overflow = "reject"
+			}
+			input.SeatTemplates = append(input.SeatTemplates, governance.PlanVersionSeatTemplate{
+				SeatType: seat.SeatType, SceneRatioSelector: seat.SceneRatioSelector, FiveHourCredits: seat.FiveHourCredits,
+				WeeklyCredits: seat.WeeklyCredits, MonthlyCredits: seat.MonthlyCredits, RateLimitTPS: seat.RateLimitTPS,
+				RateLimitRPM: seat.RateLimitRPM, RateLimitTPM: seat.RateLimitTPM, ConcurrencyLimit: seat.Concurrency,
+				OverflowPolicy: overflow,
+			})
+		}
+		if request.Immediate && request.BillingMode != "coding_plan" && request.BillingMode != "token_plan" {
+			errorResponse(c, http.StatusBadRequest, "immediate plan creation is only supported for coding_plan and token_plan")
+			return
 		}
 		session := current(c)
 		input.CreatedBy = session.User.ID
@@ -1487,7 +1517,7 @@ func createPlan(store *governance.Store, auditStore *identity.Store) gin.Handler
 			errorResponse(c, http.StatusConflict, "create plan failed")
 			return
 		}
-		auditOperation(auditStore, session, "plan", item.PlanID, "create", map[string]any{"code": request.Code, "version_id": item.ID})
+		auditOperation(auditStore, session, "plan", item.PlanID, "create", map[string]any{"code": request.Code, "version_id": item.ID, "immediate": request.Immediate})
 		c.JSON(http.StatusCreated, gin.H{"item": item})
 	}
 }

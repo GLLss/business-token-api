@@ -1497,6 +1497,11 @@ func (s *Store) CreatePlan(ctx context.Context, code, name, description, billing
 	if err != nil {
 		return PlanVersion{}, err
 	}
+	if input.Immediate {
+		if err := activatePlanVersionTx(ctx, tx, versionID); err != nil {
+			return PlanVersion{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return PlanVersion{}, err
 	}
