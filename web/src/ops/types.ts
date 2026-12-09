@@ -94,7 +94,7 @@ export interface OpsOrganization {
   risk_level: string;
   health_score: number;
   member_count: number;
-  contract_no: string;
+  plan_info: string;
   billing_mode: string;
   remaining_micro_credits: number;
   access_region: string;
@@ -149,4 +149,40 @@ export interface PriceVersion {
   status: string;
   reason: string;
   created_at: string;
+}
+
+export interface OpsOrgSubscription {
+  id: number;
+  org_id: number;
+  org_name: string;
+  org_code: string;
+  plan_name: string;
+  plan_version_id: number;
+  version_no: number;
+  version_status: string;
+  version_price_cny_micro: number;
+  version_created_at: string | null;
+  tier: string;
+  seat_count: number;
+  allocated_seats: number;
+  external_id: string;
+  status: string;
+  effective_at: string;
+  expires_at: string | null;
+  synced_at: string;
+  five_hour_credits_micro: number;
+  weekly_credits_micro: number;
+  monthly_credits_micro: number;
+  org_balance_cny_micro: number;
+}
+
+export interface OpsSubscriptionSummary {
+  customer_count: number;
+  total_seats: number;
+  total_allocated_seats: number;
+}
+
+export interface OpsSubscriptionListResponse {
+  items: OpsOrgSubscription[];
+  summary: OpsSubscriptionSummary;
 }

@@ -24,7 +24,7 @@ const (
 
 func (s *DBLedger) LoadAccounts(ctx context.Context, owner Owner, seatID *int64, unit string) ([]Account, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+		SELECT id,org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 		       period_start,reset_at,total_micro_credits,remaining_micro_credits,frozen_micro_credits,
 		       overflow_policy,priority,status,effective_at,expire_at
 		FROM quota_accounts
@@ -39,18 +39,15 @@ func (s *DBLedger) LoadAccounts(ctx context.Context, owner Owner, seatID *int64,
 	accounts := []Account{}
 	for rows.Next() {
 		a := Account{}
-		var contractID, orgID sql.NullInt64
+		var orgID sql.NullInt64
 		var periodStart, resetAt, expireAt sql.NullTime
-		if err := rows.Scan(&a.ID, &orgID, &contractID, &a.OwnerType, &a.OwnerID, &a.SourceType, &a.SourceID,
+		if err := rows.Scan(&a.ID, &orgID, &a.OwnerType, &a.OwnerID, &a.SourceType, &a.SourceID,
 			&a.PeriodType, &a.PeriodKey, &periodStart, &resetAt, &a.TotalMicroCredits, &a.RemainingMicroCredits,
 			&a.FrozenMicroCredits, &a.OverflowPolicy, &a.Priority, &a.Status, &a.EffectiveAt, &expireAt); err != nil {
 			return nil, err
 		}
 		if orgID.Valid {
 			a.OrgID = &orgID.Int64
-		}
-		if contractID.Valid {
-			a.ContractID = &contractID.Int64
 		}
 		if periodStart.Valid {
 			a.PeriodStart = &periodStart.Time

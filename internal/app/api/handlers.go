@@ -97,17 +97,17 @@ func registerInternalRoutes(router *gin.Engine, gatewayStore *gateway.DBStore, i
 		}
 		return c.GetHeader("X-Internal-Token") == internalToken
 	}
-	router.POST("/internal/contract-events", func(c *gin.Context) {
+	router.POST("/internal/entitlement-events", func(c *gin.Context) {
 		if !guard(c) {
 			c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "internal access forbidden"})
 			return
 		}
-		var event gateway.ContractEvent
+		var event gateway.EntitlementEvent
 		if err := c.ShouldBindJSON(&event); err != nil || event.EventID == "" || event.EventType == "" || event.OrgID <= 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "invalid contract event"})
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "invalid entitlement event"})
 			return
 		}
-		if err := gatewayStore.ApplyContractEvent(c.Request.Context(), event); err != nil {
+		if err := gatewayStore.ApplyEntitlementEvent(c.Request.Context(), event); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"code": 422, "message": err.Error()})
 			return
 		}
@@ -191,6 +191,8 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.GET("/audits", requirePermission("operations:audit:read"), opsAudits(governanceStore))
 	ops.GET("/customers", listCustomers(governanceStore))
 	ops.GET("/customers/:id", customerDetail(governanceStore))
+	ops.GET("/customer-subscriptions", customerSubscriptions(governanceStore))
+	ops.POST("/customer-subscriptions", requirePermission("operations:customer:write"), provisionCustomerSubscription(governanceStore, store))
 	ops.GET("/plans", planCatalog(governanceStore))
 	ops.GET("/plan-versions", planVersionList(governanceStore))
 	ops.POST("/plans", requirePermission("operations:price:submit"), createPlan(governanceStore, store))
@@ -198,7 +200,6 @@ func registerOperationsRoutes(group *gin.RouterGroup, governanceStore *governanc
 	ops.POST("/plan-versions/:id/approve", requirePermission("operations:price:approve"), approvePlanVersion(governanceStore, store))
 	ops.POST("/plan-versions/:id/publish", requirePermission("operations:price:publish"), publishPlanVersion(governanceStore, store))
 	ops.POST("/plans/:id/disable", requirePermission("operations:price:publish"), disablePlan(governanceStore, store))
-	ops.POST("/organizations/:id/contract", requirePermission("operations:customer:write"), signOrganizationPlan(governanceStore, store))
 	ops.GET("/ratio-versions", ratioVersions(governanceStore))
 	ops.GET("/ratio-schedules", ratioScheduleList(governanceStore))
 	ops.GET("/holiday-calendars", holidayCalendarList(governanceStore))
@@ -721,7 +722,7 @@ func createAPIKey(store *identity.Store) gin.HandlerFunc {
 		request := struct {
 			Name               string   `json:"name" binding:"required,max=64"`
 			OrganizationID     int64    `json:"organization_id" binding:"omitempty,min=1"`
-			KeyType            string   `json:"key_type" binding:"omitempty,oneof=standard coding_plan"`
+			KeyType            string   `json:"key_type" binding:"omitempty,oneof=standard coding_plan token_plan"`
 			AllowedModels      []string `json:"allowed_models" binding:"omitempty,dive,max=64"`
 			RateLimitPerMinute int      `json:"rate_limit_per_minute" binding:"omitempty,min=1,max=10000"`
 			ExpiresInDays      int      `json:"expires_in_days" binding:"omitempty,min=1,max=3650"`
@@ -1223,6 +1224,53 @@ func getRequestLog(store *identity.Store) gin.HandlerFunc {
 	}
 }
 
+func customerSubscriptions(store *governance.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		planType := c.DefaultQuery("plan_type", "coding_plan")
+		if planType != "coding_plan" && planType != "token_plan" {
+			errorResponse(c, http.StatusBadRequest, "plan_type must be coding_plan or token_plan")
+			return
+		}
+		list, err := store.ListOrgSubscriptions(c.Request.Context(), planType)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load customer subscriptions failed")
+			return
+		}
+		c.JSON(http.StatusOK, list)
+	}
+}
+
+func provisionCustomerSubscription(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := struct {
+			OrgID         int64      `json:"org_id" binding:"required,min=1"`
+			PlanVersionID int64      `json:"plan_version_id" binding:"required,min=1"`
+			SeatCount     int        `json:"seat_count" binding:"required,min=1"`
+			ExpiresAt     *time.Time `json:"expires_at"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid subscription request")
+			return
+		}
+		item, err := store.ProvisionOrgSubscription(c.Request.Context(), governance.ProvisionOrgSubscriptionInput{
+			OrgID:         request.OrgID,
+			PlanVersionID: request.PlanVersionID,
+			SeatCount:     request.SeatCount,
+			ExpiresAt:     request.ExpiresAt,
+		})
+		if err != nil {
+			errorResponse(c, http.StatusConflict, err.Error())
+			return
+		}
+		session := current(c)
+		auditOperation(auditStore, session, "subscription", item.ID, "provision", map[string]any{
+			"org_id": item.OrgID, "org_name": item.OrgName, "plan_version_id": item.PlanVersionID,
+			"tier": item.Tier, "seat_count": item.SeatCount, "expires_at": item.ExpiresAt,
+		})
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
 func listCustomers(store *governance.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		items, err := store.ListCustomers(c.Request.Context(), c.Query("risk"))
@@ -1617,35 +1665,6 @@ func disablePlan(store *governance.Store, auditStore *identity.Store) gin.Handle
 			return
 		}
 		auditOperation(auditStore, session, "plan", item.ID, "disable", nil)
-		c.JSON(http.StatusOK, gin.H{"item": item})
-	}
-}
-
-func signOrganizationPlan(store *governance.Store, auditStore *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid organization id")
-			return
-		}
-		request := struct {
-			PlanVersionID int64      `json:"plan_version_id" binding:"required,min=1"`
-			EffectiveAt   *time.Time `json:"effective_at"`
-			ExpiresAt     *time.Time `json:"expires_at"`
-		}{}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid organization contract request")
-			return
-		}
-		session := current(c)
-		item, err := store.SignOrganizationPlan(c.Request.Context(), orgID, request.PlanVersionID, request.EffectiveAt, request.ExpiresAt, session.User.ID)
-		if err != nil {
-			errorResponse(c, http.StatusConflict, err.Error())
-			return
-		}
-		auditOperation(auditStore, session, "organization", orgID, "sign_plan", map[string]any{
-			"plan_version_id": request.PlanVersionID, "contract_no": item.ContractNo,
-		})
 		c.JSON(http.StatusOK, gin.H{"item": item})
 	}
 }
@@ -2170,16 +2189,18 @@ func ratioScheduleList(store *governance.Store) gin.HandlerFunc {
 
 func parseRatioScheduleRequest(c *gin.Context) (governance.RatioScheduleInput, bool) {
 	request := struct {
-		Name        string  `json:"name" binding:"required,max=128"`
-		ScopeType   string  `json:"scope_type" binding:"required,oneof=global org"`
-		OrgID       int64   `json:"org_id" binding:"omitempty,min=1"`
-		Scene       string  `json:"scene" binding:"required,max=64"`
-		Timezone    string  `json:"timezone" binding:"required,max=64"`
-		DaysOfWeek  []int   `json:"days_of_week" binding:"required,min=1,max=7,dive,min=0,max=6"`
-		StartTime   string  `json:"start_time" binding:"required"`
-		EndTime     string  `json:"end_time" binding:"required"`
-		Priority    int64   `json:"priority" binding:"required,min=1"`
-		CalendarIDs []int64 `json:"calendar_ids" binding:"omitempty,dive,min=1"`
+		Name        string     `json:"name" binding:"required,max=128"`
+		ScopeType   string     `json:"scope_type" binding:"required,oneof=global org"`
+		OrgID       int64      `json:"org_id" binding:"omitempty,min=1"`
+		Scene       string     `json:"scene" binding:"required,max=64"`
+		Timezone    string     `json:"timezone" binding:"required,max=64"`
+		DaysOfWeek  []int      `json:"days_of_week" binding:"required,min=1,max=7,dive,min=0,max=6"`
+		StartTime   string     `json:"start_time" binding:"required"`
+		EndTime     string     `json:"end_time" binding:"required"`
+		Priority    int64      `json:"priority" binding:"required,min=1"`
+		EffectiveAt *time.Time `json:"effective_at"`
+		ExpiresAt   *time.Time `json:"expires_at"`
+		CalendarIDs []int64    `json:"calendar_ids" binding:"omitempty,dive,min=1"`
 	}{}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		errorResponse(c, http.StatusBadRequest, "invalid ratio schedule request")
@@ -2206,10 +2227,15 @@ func parseRatioScheduleRequest(c *gin.Context) (governance.RatioScheduleInput, b
 		errorResponse(c, http.StatusBadRequest, "organization id is only valid for org scope")
 		return governance.RatioScheduleInput{}, false
 	}
+	if request.EffectiveAt != nil && request.ExpiresAt != nil && !request.ExpiresAt.After(*request.EffectiveAt) {
+		errorResponse(c, http.StatusBadRequest, "expires_at must be after effective_at")
+		return governance.RatioScheduleInput{}, false
+	}
 	return governance.RatioScheduleInput{
 		Name: request.Name, ScopeType: request.ScopeType, OrgID: orgID, Scene: request.Scene,
 		Timezone: request.Timezone, DaysOfWeek: request.DaysOfWeek, StartTime: request.StartTime,
-		EndTime: request.EndTime, Priority: request.Priority, CalendarIDs: request.CalendarIDs,
+		EndTime: request.EndTime, Priority: request.Priority, EffectiveAt: request.EffectiveAt,
+		ExpiresAt: request.ExpiresAt, CalendarIDs: request.CalendarIDs,
 	}, true
 }
 

@@ -22,10 +22,10 @@ type memoryGatewayStore struct {
 
 func (s *memoryGatewayStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
 	orgID := int64(1)
-	return identity.GatewayContext{APIKey: identity.APIKey{ID: 1, UserID: 10, OrgID: &orgID, RateLimitPerMinute: 100, RateLimitTPM: 100000, ConcurrencyLimit: 10},
+	return identity.GatewayContext{APIKey: identity.APIKey{ID: 1, UserID: 10, OrgID: &orgID, KeyType: "coding_plan", RateLimitPerMinute: 100, RateLimitTPM: 100000, ConcurrencyLimit: 10},
 		User: identity.User{ID: 10}, Organization: &identity.Organization{ID: 1, Timezone: "UTC"},
-		Contract: &identity.Contract{ID: 1, BillingMode: "balance"},
-		Limits:   identity.GatewayLimits{OwnerTPS: 10, OwnerTPM: 100000, OwnerConcurrency: 10, KeyRPM: 100, KeyTPM: 100000, KeyConcurrency: 10}}, nil
+		Subscription: &identity.Subscription{ID: 1, OrgID: 1, Type: "coding_plan"},
+		Limits:       identity.GatewayLimits{OwnerTPS: 10, OwnerTPM: 100000, OwnerConcurrency: 10, KeyRPM: 100, KeyTPM: 100000, KeyConcurrency: 10}}, nil
 }
 func (s *memoryGatewayStore) GetModel(context.Context, string) (Model, error) {
 	return Model{ID: 1, Name: "model", UpstreamModel: "model"}, nil
@@ -144,11 +144,12 @@ type personalGatewayStore struct {
 
 func (s *personalGatewayStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
 	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
-	ctx.Contract = nil
+	ctx.Subscription = nil
+	ctx.APIKey.KeyType = "standard"
 	return ctx, err
 }
 
-func TestGatewayPersonalKeyBillsWithoutContract(t *testing.T) {
+func TestGatewayPersonalStandardKeyBillsWithoutSubscription(t *testing.T) {
 	store := &memoryGatewayStore{}
 	service := NewService(&personalGatewayStore{memoryGatewayStore: store}, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`}, nil, pricing.NewTestStore(), nullLogger{})
 	service.Start()
@@ -166,12 +167,19 @@ func TestGatewayPersonalKeyBillsWithoutContract(t *testing.T) {
 }
 
 func TestPlanSelectorPrefersSignedPlanCode(t *testing.T) {
-	contract := &identity.Contract{BillingMode: "balance", PlanCode: "enterprise-pro"}
-	if got := billingMode(identity.GatewayContext{Contract: contract}); got != "enterprise-pro" {
+	subscription := &identity.Subscription{Type: "coding_plan", PlanCode: "enterprise-pro"}
+	if got := billingMode(identity.GatewayContext{Subscription: subscription}); got != "enterprise-pro" {
 		t.Fatalf("expected plan code selector, got %q", got)
 	}
-	if got := billingMode(identity.GatewayContext{Contract: &identity.Contract{BillingMode: "balance"}}); got != "balance" {
-		t.Fatalf("expected billing mode fallback, got %q", got)
+	if got := billingMode(identity.GatewayContext{Subscription: &identity.Subscription{Type: "token_plan"}}); got != "token_plan" {
+		t.Fatalf("expected subscription type fallback, got %q", got)
+	}
+	orgID := int64(1)
+	if got := billingMode(identity.GatewayContext{APIKey: identity.APIKey{OrgID: &orgID, KeyType: "standard"}}); got != "standard" {
+		t.Fatalf("expected standard key selector, got %q", got)
+	}
+	if got := billingMode(identity.GatewayContext{}); got != "personal" {
+		t.Fatalf("expected personal selector, got %q", got)
 	}
 }
 
@@ -215,7 +223,7 @@ func TestDualTrackBillingRecordsBothCosts(t *testing.T) {
 		t.Fatalf("request failed: %+v", result)
 	}
 	record := waitForUsage(t, store)
-	// Default contract in memoryGatewayStore is balance mode -> credits track active.
+	// Default subscription in memoryGatewayStore is coding_plan -> credits track active.
 	if record.BillingUnit != quota.UnitCredit {
 		t.Fatalf("billing unit = %s, want credit", record.BillingUnit)
 	}
@@ -238,7 +246,7 @@ type planContractStore struct {
 
 func (s *planContractStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
 	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
-	ctx.Contract.BillingMode = "coding_plan"
+	ctx.Subscription = &identity.Subscription{ID: 1, OrgID: 1, Type: "coding_plan"}
 	return ctx, err
 }
 
@@ -248,11 +256,12 @@ type apiContractStore struct {
 
 func (s *apiContractStore) AuthenticateGatewayKey(context.Context, string, string) (identity.GatewayContext, error) {
 	ctx, err := s.memoryGatewayStore.AuthenticateGatewayKey(context.Background(), "", "")
-	ctx.Contract.BillingMode = "api"
+	ctx.Subscription = nil
+	ctx.APIKey.KeyType = "standard"
 	return ctx, err
 }
 
-func TestAPIContractRequestBillsCNY(t *testing.T) {
+func TestStandardKeyRequestBillsCNY(t *testing.T) {
 	store := &apiContractStore{memoryGatewayStore: &memoryGatewayStore{}}
 	service := NewService(store, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":1000000,"completion_tokens":0,"total_tokens":1000000}}`},
 		nil, dualTrackPriceStore{}, nullLogger{})
@@ -278,7 +287,7 @@ func TestAPIContractRequestBillsCNY(t *testing.T) {
 	}
 }
 
-func TestCodingPlanRequestBillsCredits(t *testing.T) {
+func TestCodingPlanSubscriptionRequestBillsCredits(t *testing.T) {
 	store := &planContractStore{memoryGatewayStore: &memoryGatewayStore{}}
 	service := NewService(store, fixedGatewayAdapter{http.StatusOK, `{"choices":[],"usage":{"prompt_tokens":10000,"completion_tokens":10000,"total_tokens":20000,"mcp_tools":{"web_search":1}}}`},
 		nil, dualTrackPriceStore{}, nullLogger{})

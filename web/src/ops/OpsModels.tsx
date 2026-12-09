@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { request } from '../lib/api';
 import {
-  Button, ConfirmDialog, Drawer, EmptyState, ErrorState, Icon, LoadingRows, Modal, PageHeader, Panel,
+  Button, ConfirmDialog, DataPanel, Drawer, EmptyState, ErrorState, Icon, LoadingRows, Modal, PageHeader, Panel,
   SearchInput, Select, StatusTag, Switch, TableShell, useOpsRequest, useToast
 } from './components';
 import type { ItemsResponse } from './types';
@@ -327,24 +327,22 @@ export default function OpsModelsPage({ token }: { token: string }) {
     </div>
   );
 
-  const tabMeta = activeTab === 'channels'
-    ? `${visibleChannels.length}/${channels.data?.items.length ?? 0} 个渠道`
-    : activeTab === 'bindings'
-      ? `${visibleBindings.length}/${bindingRows.length} 个组合`
-      : `${visibleModels.length}/${models.data?.items.length ?? 0} 个模型`;
-
   const tabDescription = activeTab === 'channels'
     ? '只维护上游渠道的名称、编码、API 地址和密钥。'
     : activeTab === 'bindings'
       ? '按渠道和模型的组合管理映射、协议、优先级、权重和启停。'
       : '按稳定模型 ID 聚合管理定价版本；同一模型的多渠道只显示一行。';
+  const modelItems = models.data?.items ?? [];
+  const channelItems = channels.data?.items ?? [];
+  const activeChannelCount = channelItems.filter(item => item.status === 'active').length;
+  const activeBindingCount = bindingRows.filter(item => item.status === 'active').length;
+  const pricedModelCount = modelItems.filter(item => Boolean(item.active_price)).length;
 
   return (
-    <div className="ops-page">
+    <div className="gw-page ops-page">
       <PageHeader
-        title={activeTab === 'channels' ? '渠道管理' : activeTab === 'bindings' ? '模型渠道' : '模型定价'}
+        title="模型管理"
         description={tabDescription}
-        meta={<span className="ops-count-badge tabular">{tabMeta}</span>}
         actions={<>
           <Button compact onClick={reloadAll}><Icon name="refresh" size={14} />刷新</Button>
           {activeTab === 'channels' && (
@@ -361,9 +359,9 @@ export default function OpsModelsPage({ token }: { token: string }) {
         </>} />
 
       <div className="ops-tabs" role="tablist" aria-label="渠道、模型渠道和模型定价">
-        <button type="button" role="tab" aria-selected={activeTab === 'channels'} className={activeTab === 'channels' ? 'active' : ''} onClick={() => setActiveTab('channels')}>渠道 <span>{channels.data?.items.length ?? 0}</span></button>
-        <button type="button" role="tab" aria-selected={activeTab === 'bindings'} className={activeTab === 'bindings' ? 'active' : ''} onClick={() => setActiveTab('bindings')}>模型渠道 <span>{bindingRows.length}</span></button>
-        <button type="button" role="tab" aria-selected={activeTab === 'pricing'} className={activeTab === 'pricing' ? 'active' : ''} onClick={() => setActiveTab('pricing')}>模型定价 <span>{models.data?.items.length ?? 0}</span></button>
+        <button type="button" role="tab" aria-selected={activeTab === 'channels'} className={activeTab === 'channels' ? 'active' : ''} onClick={() => setActiveTab('channels')}>渠道管理</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'bindings'} className={activeTab === 'bindings' ? 'active' : ''} onClick={() => setActiveTab('bindings')}>模型渠道管理</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'pricing'} className={activeTab === 'pricing' ? 'active' : ''} onClick={() => setActiveTab('pricing')}>模型定价管理</button>
       </div>
 
       <Modal
@@ -431,72 +429,90 @@ export default function OpsModelsPage({ token }: { token: string }) {
       )}
 
       {activeTab === 'channels' && (
-        <Panel title="渠道" description="密钥只写入不回显。"
-          actions={<div className="ops-inline-filters">
+        <>
+          <div className="gw-channel-grid">
+            {channelItems.map((item, index) => (
+              <article className="gw-channel-card" key={item.id}>
+                <div className="gw-channel-top">
+                  <div className="gw-channel-logo">{item.name.slice(0, 1).toUpperCase()}</div>
+                  <div>
+                    <div className="gw-channel-name">{item.name}</div>
+                    <div className="gw-channel-sub">{item.base_url}</div>
+                  </div>
+                </div>
+                <div className="gw-channel-meta">
+                  <span>密钥 <strong>•••• {item.api_key_last4}</strong></span>
+                  <StatusTag status={item.status} label={statusLabel(item.status, '启用')} />
+                </div>
+              </article>
+            ))}
+          </div>
+          <DataPanel>
+            <div className="gw-toolbar">
             <SearchInput value={channelSearch} onChange={setChannelSearch} placeholder="搜索渠道 / API 地址" />
             <Select value={channelStatus} onChange={setChannelStatus} label="渠道状态">
               <option value="">全部状态</option><option value="active">启用</option><option value="disabled">停用</option>
             </Select>
-          </div>}>
+            <div className="gw-toolbar-spacer" />
+            <span className="gw-toolbar-meta">{visibleChannels.length} 个渠道 · {activeChannelCount} 个启用</span>
+            </div>
           {channels.loading && !channels.data ? <LoadingRows columns={5} /> : channels.error ? <ErrorState message={channels.error} onRetry={channels.reload} /> : visibleChannels.length === 0 ? (
             <EmptyState title="暂无渠道" description="先创建上游连接，再配置模型渠道组合。" />
           ) : (
-            <TableShell footer={<span>显示 {visibleChannels.length} 个渠道</span>}>
-              <table className="ops-table">
-                <thead><tr><th>渠道</th><th>API 地址</th><th>密钥</th><th>绑定模型</th><th>状态</th><th className="action-col">操作</th></tr></thead>
+            <TableShell footer={<><span>显示 {visibleChannels.length} / {channelItems.length} 个渠道</span><span>密钥只写入不回显</span></>}>
+              <table className="gw-table ops-table">
+                <thead><tr><th>渠道</th><th>API 地址</th><th>密钥</th><th>绑定模型</th><th>状态</th><th>操作</th></tr></thead>
                 <tbody>{visibleChannels.map(item => (
                   <tr key={item.id}>
-                    <td>
-                      <div className="ops-model-cell">
-                        <span className="ops-model-glyph"><Icon name="server" size={15} /></span>
-                        <div><strong>{item.name}</strong><span className="ops-code">{item.code}</span></div>
-                      </div>
-                    </td>
-                    <td className="ops-code">{item.base_url}</td>
+                    <td><div className="gw-cell-main"><span className="gw-avatar">{item.name.slice(0, 1).toUpperCase()}</span><div><strong>{item.name}</strong><div className="gw-cell-sub">{item.code}</div></div></div></td>
+                    <td><span className="gw-code-tag">{item.base_url}</span></td>
                     <td className="tabular">****{item.api_key_last4}</td>
                     <td>
                       {channelModelCount(item.id) > 0 ? (
-                        <button type="button" className="ops-count-link tabular" onClick={() => setChannelModelsView(item)}>
+                        <button type="button" className="gw-link-button tabular" onClick={() => setChannelModelsView(item)}>
                           {channelModelCount(item.id)} 个模型<Icon name="chevronRight" size={12} />
                         </button>
                       ) : <span className="muted">未绑定</span>}
                     </td>
                     <td><StatusTag status={item.status} label={statusLabel(item.status, '启用')} /></td>
-                    <td className="action-col">
-                      <Button compact onClick={() => {
+                    <td>
+                      <button type="button" className="gw-link-button" onClick={() => {
                         setEditingChannel(item);
                         setChannelEditForm({ name: item.name, code: item.code, base_url: item.base_url, api_key: '' });
-                      }}>编辑</Button>
+                      }}>编辑</button>
                     </td>
                   </tr>
                 ))}</tbody>
               </table>
             </TableShell>
           )}
-        </Panel>
+          </DataPanel>
+        </>
       )}
 
       {activeTab === 'bindings' && (
-        <Panel title="模型渠道组合" description="同一模型可以有多条渠道供给；暂停只影响对应组合。"
-          actions={<div className="ops-inline-filters">
+        <DataPanel>
+          <div className="gw-toolbar">
             <SearchInput value={bindingSearch} onChange={setBindingSearch} placeholder="搜索模型 / 渠道 / 上游模型" />
             <Select value={bindingStatus} onChange={setBindingStatus} label="组合状态">
               <option value="">全部状态</option><option value="active">启用</option><option value="disabled">已暂停</option>
             </Select>
-          </div>}>
+            <div className="gw-toolbar-spacer" />
+            <span className="gw-toolbar-meta">{visibleBindings.length} 个模型映射 · {activeBindingCount} 个生效</span>
+          </div>
           {models.loading && !models.data ? <LoadingRows columns={8} /> : models.error ? <ErrorState message={models.error} onRetry={models.reload} /> : visibleBindings.length === 0 ? (
             <EmptyState title="暂无模型渠道组合" description="先准备模型和渠道，再在这里平铺配置调用供给。" />
           ) : (
-            <TableShell footer={<span>显示 {visibleBindings.length} 个组合</span>}>
-              <div className="ops-table-scroll"><table className="ops-table">
+            <TableShell footer={<><span>显示 {visibleBindings.length} / {bindingRows.length} 个组合</span><span>同一模型可以有多条渠道供给</span></>}>
+              <div className="ops-table-scroll"><table className="gw-table ops-table">
                 <thead><tr>
                   <th>模型</th><th>渠道</th><th>上游模型</th><th>协议</th><th className="numeric">优先级（主备顺序）</th><th className="numeric">权重（同优先级分流）</th><th>状态</th><th className="action-col">操作</th>
                 </tr></thead>
                 <tbody>{visibleBindings.map(item => (
                   <tr key={item.id}>
-                    <td><div className="ops-model-cell"><span className="ops-model-glyph"><Icon name="models" size={15} /></span><div><strong>{item.model_id}</strong><span>{item.model_display_name}</span></div></div></td>
+                    <td><div className="gw-cell-main"><span className="gw-avatar">{item.model_id.slice(0, 1).toUpperCase()}</span><div><strong>{item.model_id}</strong><div className="gw-cell-sub">{item.model_display_name}</div></div></div></td>
                     <td>{item.channel_name}</td>
-                    <td className="ops-code">{item.upstream_model_id}</td>
+                    <td><span className="gw-code-tag">{item.upstream_model_id}</span></td>
                     <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
                     <td className="numeric tabular">{item.priority}</td>
                     <td className="numeric tabular">{item.weight}</td>
@@ -506,8 +522,8 @@ export default function OpsModelsPage({ token }: { token: string }) {
                         <Switch checked={item.status === 'active'} label={`${item.model_id} 状态`} onChange={() => setPendingBinding(item)} />
                       </div>
                     </td>
-                    <td className="action-col">
-                      <Button compact onClick={() => {
+                    <td>
+                      <button type="button" className="gw-link-button" onClick={() => {
                         setEditingBinding(item);
                         setBindingEditForm({
                           upstream_model_id: item.upstream_model_id,
@@ -516,35 +532,37 @@ export default function OpsModelsPage({ token }: { token: string }) {
                           weight: item.weight,
                           status: item.status
                         });
-                      }}>编辑</Button>
+                      }}>编辑</button>
                     </td>
                   </tr>
                 ))}</tbody>
               </table></div>
             </TableShell>
           )}
-        </Panel>
+        </DataPanel>
       )}
 
       {activeTab === 'pricing' && (
-        <Panel title="模型定价" description="API 模式按 元/百万tokens 计费；Coding Plan / Token Plan 按抵扣系数消耗 Credits（每万 tokens）。"
-          actions={<div className="ops-inline-filters">
+        <DataPanel>
+          <div className="gw-toolbar">
             <SearchInput value={pricingSearch} onChange={setPricingSearch} placeholder="搜索模型 ID / 展示名" />
             <Select value={pricingStatus} onChange={setPricingStatus} label="模型状态">
               <option value="">全部状态</option><option value="active">在线</option><option value="disabled">已下线</option>
             </Select>
-          </div>}>
+            <div className="gw-toolbar-spacer" />
+            <span className="gw-toolbar-meta">{pricedModelCount} 个生效定价 · {modelItems.length} 个模型</span>
+          </div>
           {models.loading && !models.data ? <LoadingRows columns={8} /> : models.error ? <ErrorState message={models.error} onRetry={models.reload} /> : visibleModels.length === 0 ? (
             <EmptyState title="暂无模型" description="先创建稳定模型 ID，再绑定渠道并配置价格。" />
           ) : (
             <TableShell footer={<span>显示 {visibleModels.length} 个聚合模型</span>}>
-              <div className="ops-table-scroll"><table className="ops-table">
+              <div className="ops-table-scroll"><table className="gw-table ops-table">
                 <thead><tr>
                   <th>模型</th><th>协议</th><th className="numeric">渠道数</th><th>输入价格 元/百万tokens</th><th>输出价格 元/百万tokens</th><th>缓存读取 元/百万tokens</th><th>抵扣系数 输入/缓存/输出</th><th>价格版本</th><th>状态</th><th className="action-col">操作</th>
                 </tr></thead>
                 <tbody>{visibleModels.map(item => (
                   <tr key={item.id}>
-                    <td><div className="ops-model-cell"><span className="ops-model-glyph"><Icon name="models" size={15} /></span><div><strong>{item.model_id}</strong><span>{item.display_name}</span></div></div></td>
+                    <td><div className="gw-cell-main"><span className="gw-avatar">{item.model_id.slice(0, 1).toUpperCase()}</span><div><strong>{item.model_id}</strong><div className="gw-cell-sub">{item.display_name}</div></div></div></td>
                     <td><div className="ops-tag-row">{item.protocols.map(protocol => <small key={protocol}>{protocolLabels[protocol]}</small>)}</div></td>
                     <td className="numeric tabular">{item.binding_count}</td>
                     <td className="tabular">{item.active_price ? `¥${priceText(item.active_price.input_price_micro_yuan_per_million)}` : '未配置'}</td>
@@ -558,15 +576,15 @@ export default function OpsModelsPage({ token }: { token: string }) {
                         <Switch checked={item.status === 'active'} label={`${item.model_id} 状态`} onChange={() => { void toggleModelStatus(item); }} />
                       </div>
                     </td>
-                    <td className="action-col">
-                      <Button compact onClick={() => setEditingModel(item)}>编辑</Button>
+                    <td>
+                      <button type="button" className="gw-link-button" onClick={() => setEditingModel(item)}>编辑</button>
                     </td>
                   </tr>
                 ))}</tbody>
               </table></div>
             </TableShell>
           )}
-        </Panel>
+        </DataPanel>
       )}
 
       <Modal

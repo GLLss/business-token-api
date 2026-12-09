@@ -610,26 +610,15 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 
 	allowedCIDRs := "0.0.0.0/0,::/0"
 	if gateway.APIKey.OrgID != nil {
-		var contractID, contractOrgID int64
-		var contractExpires sql.NullTime
-		var planCode, planModels string
 		var seatEffective, seatExpires sql.NullTime
 		var seatType, seatProject, seatStatus string
 		var seatTPS, seatRPM, seatTPM, seatConcurrency int64
 		organization := &Organization{}
-		contract := &Contract{}
 		gateway.Organization = organization
-		gateway.Contract = contract
 		err = s.db.QueryRowContext(ctx, `
 			SELECT o.id,o.code,o.name,o.timezone,o.status,o.risk_level,
-			       LEAST(o.rate_limit_per_second,COALESCE(pv.rate_limit_tps,o.rate_limit_per_second)),
-			       LEAST(o.rate_limit_per_minute,COALESCE(pv.rate_limit_rpm,o.rate_limit_per_minute)),
-			       LEAST(o.rate_limit_tpm,COALESCE(pv.rate_limit_tpm,o.rate_limit_tpm)),
-			       LEAST(o.concurrency_limit,COALESCE(pv.concurrency_limit,o.concurrency_limit)),
+			       o.rate_limit_per_second,o.rate_limit_per_minute,o.rate_limit_tpm,o.concurrency_limit,
 			       m.role,
-			       COALESCE(c.id,0),COALESCE(c.org_id,0),COALESCE(c.contract_no,''),COALESCE(c.billing_mode,''),
-			       COALESCE(c.status,''),c.effective_at,c.expires_at,
-			       COALESCE(p.code,''),COALESCE((SELECT array_to_string(array_agg(pvm.model),',') FROM plan_version_models pvm WHERE pvm.plan_version_id=pv.id),''),
 			       COALESCE(s.seat_type,''),COALESCE(s.project_id,''),COALESCE(s.status,''),
 			       s.effective_at,s.expires_at,
 			       COALESCE(s.rate_limit_per_second,0),COALESCE(s.rate_limit_per_minute,0),
@@ -638,10 +627,6 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 			                 WHERE a.org_id=o.id AND a.enabled=true ORDER BY a.id LIMIT 1),'0.0.0.0/0,::/0')
 			FROM organizations o
 			JOIN org_users m ON m.org_id=o.id AND m.user_id=$2
-			LEFT JOIN contracts c ON c.org_id=o.id AND c.status='active'
-				AND c.effective_at<=now() AND (c.expires_at IS NULL OR c.expires_at>now())
-			LEFT JOIN plan_versions pv ON pv.id=c.plan_version_id AND pv.status='active'
-			LEFT JOIN plans p ON p.id=COALESCE(c.plan_id,pv.plan_id) AND p.status='active'
 			LEFT JOIN seats s ON s.id=$3 AND s.org_id=o.id
 			WHERE o.id=$1`, *gateway.APIKey.OrgID, gateway.APIKey.UserID, seatID).
 			Scan(
@@ -649,9 +634,6 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 				&organization.Status, &organization.RiskLevel,
 				&gateway.Limits.OwnerTPS, &gateway.Limits.OwnerRPM, &gateway.Limits.OwnerTPM, &gateway.Limits.OwnerConcurrency,
 				&gateway.Role,
-				&contractID, &contractOrgID, &contract.ContractNo, &contract.BillingMode,
-				&contract.Status, &contract.EffectiveAt, &contractExpires,
-				&planCode, &planModels,
 				&seatType, &seatProject, &seatStatus, &seatEffective, &seatExpires,
 				&seatTPS, &seatRPM, &seatTPM, &seatConcurrency,
 				&allowedCIDRs,
@@ -659,19 +641,28 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 		if err != nil {
 			return GatewayContext{}, &PolicyError{Status: 403, Code: "ORG_MEMBERSHIP_INVALID", Message: "API key owner is not an active organization member"}
 		}
-		contract.ID = contractID
-		contract.OrgID = contractOrgID
-		contract.PlanCode = planCode
-		contract.PlanModels = splitModels(planModels)
-		if contractExpires.Valid {
-			v := contractExpires.Time
-			contract.ExpiresAt = &v
-		}
 		if gateway.Organization.Status != "active" {
 			return GatewayContext{}, &PolicyError{Status: 403, Code: "ORG_NOT_ACTIVE", Message: "organization is not active"}
 		}
-		if gateway.Contract.Status != "active" {
-			return GatewayContext{}, &PolicyError{Status: 403, Code: "PACKAGE_EXPIRED", Message: "contract/package expired"}
+		// Plan keys require an active synced subscription record.
+		if gateway.APIKey.KeyType == "coding_plan" || gateway.APIKey.KeyType == "token_plan" {
+			subscription, err := s.loadOrgSubscription(ctx, *gateway.APIKey.OrgID, gateway.APIKey.KeyType)
+			if err != nil {
+				return GatewayContext{}, &PolicyError{Status: 403, Code: "SUBSCRIPTION_REQUIRED", Message: "no active " + gateway.APIKey.KeyType + " subscription for this organization"}
+			}
+			gateway.Subscription = subscription
+			if subscription.PlanLimits.OwnerTPS > 0 && subscription.PlanLimits.OwnerTPS < gateway.Limits.OwnerTPS {
+				gateway.Limits.OwnerTPS = subscription.PlanLimits.OwnerTPS
+			}
+			if subscription.PlanLimits.OwnerRPM > 0 && subscription.PlanLimits.OwnerRPM < gateway.Limits.OwnerRPM {
+				gateway.Limits.OwnerRPM = subscription.PlanLimits.OwnerRPM
+			}
+			if subscription.PlanLimits.OwnerTPM > 0 && subscription.PlanLimits.OwnerTPM < gateway.Limits.OwnerTPM {
+				gateway.Limits.OwnerTPM = subscription.PlanLimits.OwnerTPM
+			}
+			if subscription.PlanLimits.OwnerConcurrency > 0 && subscription.PlanLimits.OwnerConcurrency < gateway.Limits.OwnerConcurrency {
+				gateway.Limits.OwnerConcurrency = subscription.PlanLimits.OwnerConcurrency
+			}
 		}
 		if seatID.Valid && seatID.Int64 > 0 {
 			seat := &Seat{ID: seatID.Int64, OrgID: *gateway.APIKey.OrgID, SeatType: seatType,
@@ -704,4 +695,44 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 	}
 	_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET last_used_at=now() WHERE id=$1`, gateway.APIKey.ID)
 	return gateway, nil
+}
+
+// loadOrgSubscription reads the active synced subscription record for an
+// organization. Coding Plan and Token Plan live in dedicated tables because
+// their entitlement fields differ; both project into the same runtime view.
+func (s *Store) loadOrgSubscription(ctx context.Context, orgID int64, keyType string) (*Subscription, error) {
+	table := "org_coding_plan_subscriptions"
+	if keyType == "token_plan" {
+		table = "org_token_plan_subscriptions"
+	}
+	sub := &Subscription{OrgID: orgID, Type: keyType}
+	var planCode, planModels string
+	var expires sql.NullTime
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT sub.id,sub.external_id,COALESCE(sub.tier,''),sub.status,sub.expires_at,
+		       COALESCE(p.code,''),
+		       COALESCE((SELECT array_to_string(array_agg(pvm.model),',') FROM plan_version_models pvm
+		                 WHERE pvm.plan_version_id=sub.plan_version_id),''),
+		       COALESCE(pv.rate_limit_tps,0),COALESCE(pv.rate_limit_rpm,0),
+		       COALESCE(pv.rate_limit_tpm,0),COALESCE(pv.concurrency_limit,0)
+		FROM %s sub
+		LEFT JOIN plan_versions pv ON pv.id=sub.plan_version_id AND pv.status='active'
+		LEFT JOIN plans p ON p.id=sub.plan_id
+		WHERE sub.org_id=$1 AND sub.status='active'
+		  AND sub.effective_at<=now() AND (sub.expires_at IS NULL OR sub.expires_at>now())
+		ORDER BY sub.id DESC LIMIT 1`, table), orgID).
+		Scan(&sub.ID, &sub.ExternalID, &sub.Tier, &sub.Status, &expires,
+			&planCode, &planModels,
+			&sub.PlanLimits.OwnerTPS, &sub.PlanLimits.OwnerRPM,
+			&sub.PlanLimits.OwnerTPM, &sub.PlanLimits.OwnerConcurrency)
+	if err != nil {
+		return nil, err
+	}
+	sub.PlanCode = planCode
+	sub.PlanModels = splitModels(planModels)
+	if expires.Valid {
+		v := expires.Time
+		sub.ExpiresAt = &v
+	}
+	return sub, nil
 }

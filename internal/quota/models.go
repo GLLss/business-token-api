@@ -16,7 +16,6 @@ func OrganizationOwner(id int64) Owner { return Owner{Type: "org", ID: id} }
 type Account struct {
 	ID                    int64      `json:"id"`
 	OrgID                 *int64     `json:"org_id,omitempty"`
-	ContractID            *int64     `json:"contract_id,omitempty"`
 	OwnerType             string     `json:"owner_type"`
 	OwnerID               int64      `json:"owner_id"`
 	SourceType            string     `json:"source_type"`

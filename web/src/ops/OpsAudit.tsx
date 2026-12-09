@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
   Button,
+  DataPanel,
   Drawer,
   EmptyState,
   ErrorState,
   Icon,
   LoadingRows,
+  MiniStats,
   PageHeader,
-  Panel,
   SearchInput,
   Select,
   StatusTag,
@@ -29,6 +30,9 @@ export default function OpsAuditPage({ token }: { token: string }) {
   const [detail, setDetail] = useState<OpsAudit | null>(null);
   const resources = useMemo(() => [...new Set((audits.data?.items ?? []).map(item => item.resource_type))], [audits.data]);
   const actions = useMemo(() => [...new Set((audits.data?.items ?? []).map(item => item.action))], [audits.data]);
+  const auditItems = audits.data?.items ?? [];
+  const highRiskActions = auditItems.filter(item => ['update_role', 'bulk_suspended', 'reverse', 'rollback'].includes(item.action)).length;
+  const activeActors = new Set(auditItems.map(item => item.actor_user_id)).size;
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (audits.data?.items ?? []).filter(item => {
@@ -46,27 +50,25 @@ export default function OpsAuditPage({ token }: { token: string }) {
   };
 
   return (
-    <div className="ops-page">
+    <div className="gw-page ops-page">
       <PageHeader
-        title="审计日志"
-        description="查看高风险操作、角色变更与配置发布证据。"
-        meta={<span className="ops-count-badge tabular">{audits.data?.items.length ?? 0} 条近期记录</span>}
+        title="设计日志"
+        description="追踪系统操作、策略设计与关键配置变更，保留完整审计轨迹。"
         actions={<>
           <Button compact onClick={exportAudits}><Icon name="download" size={14} />导出</Button>
           <Button compact onClick={() => { void audits.reload(); notify({ tone: 'neutral', title: '审计记录已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 
-      <div className="ops-audit-summary">
-        <div><span>近期操作</span><strong className="tabular">{audits.data?.items.length ?? 0}</strong><small>最近 200 条</small></div>
-        <div><span>高风险动作</span><strong className="tabular">{(audits.data?.items ?? []).filter(item => ['update_role', 'bulk_suspended', 'reverse', 'rollback'].includes(item.action)).length}</strong><small>需重点复核</small></div>
-        <div><span>涉及资源</span><strong className="tabular">{resources.length}</strong><small>客户、用户、模型与配置</small></div>
-        <div><span>审计状态</span><strong className="ops-healthy-text"><i />持续记录</strong><small>写入后不可修改</small></div>
-      </div>
+      <MiniStats items={[
+        { icon: 'audit', value: auditItems.length, label: '近期操作' },
+        { icon: 'warning', value: highRiskActions, label: '高风险变更' },
+        { icon: 'users', value: activeActors, label: '活跃操作人' }
+      ]} />
 
-      <Panel className="ops-work-panel">
-        <div className="ops-table-toolbar">
-          <div className="ops-toolbar-left">
+      <DataPanel>
+        <div className="gw-toolbar">
+          <div className="gw-toolbar-left">
             <SearchInput value={search} onChange={setSearch} placeholder="搜索人员、资源或动作" />
             <Select value={resource} onChange={setResource} label="资源筛选">
               <option value="">全部资源</option>
@@ -77,28 +79,29 @@ export default function OpsAuditPage({ token }: { token: string }) {
               {actions.map(item => <option key={item} value={item}>{actionLabel(item)}</option>)}
             </Select>
           </div>
-          <div className="ops-toolbar-right"><span>{filtered.length} 条记录</span></div>
+          <div className="gw-toolbar-spacer" />
+          <span className="gw-toolbar-meta">{filtered.length} 条记录 · 日志保留 180 天</span>
         </div>
 
         {audits.loading && !audits.data ? <LoadingRows columns={7} /> : audits.error ? <ErrorState message={audits.error} onRetry={audits.reload} /> : filtered.length === 0 ? <EmptyState title="没有匹配的审计记录" description="调整搜索、资源或动作筛选。" /> : (
           <TableShell footer={<><span>显示 {filtered.length} 条记录</span><span>时间使用本地时区展示</span></>}>
-            <table className="ops-table">
+            <table className="gw-table ops-table">
               <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>资源</th><th>目标对象</th><th>结果</th><th className="action-col">详情</th></tr></thead>
               <tbody>{filtered.map(item => (
                 <tr key={item.id} tabIndex={0} onClick={() => setDetail(item)} onKeyDown={event => { if (event.key === 'Enter') setDetail(item); }}>
                   <td className="muted tabular">{formatDateTime(item.created_at, true)}</td>
-                  <td><div className="ops-person-cell compact"><span className="ops-avatar">{item.actor_display_name.slice(0, 1)}</span><div><strong>{item.actor_display_name}</strong><span>UID {item.actor_user_id}</span></div></div></td>
-                  <td><span className="ops-action-label">{actionLabel(item.action)}</span></td>
-                  <td><div className="ops-stacked-cell"><strong>{item.resource_type}</strong><span className="ops-code">{item.resource_id ? `#${item.resource_id}` : '—'}</span></div></td>
+                  <td><div className="gw-cell-main"><span className="gw-avatar">{item.actor_display_name.slice(0, 1)}</span><div><strong>{item.actor_display_name}</strong><div className="gw-cell-sub">UID {item.actor_user_id}</div></div></div></td>
+                  <td><span className="gw-status-badge is-muted">{actionLabel(item.action)}</span></td>
+                  <td><div className="ops-stacked-cell"><strong>{item.resource_type}</strong><span className="gw-code-tag">{item.resource_id ? `#${item.resource_id}` : '—'}</span></div></td>
                   <td>{item.target_display_name || '—'}</td>
                   <td><StatusTag status="success" label="已记录" /></td>
-                  <td className="action-col"><button type="button" className="ops-row-action" onClick={event => { event.stopPropagation(); setDetail(item); }}>查看<Icon name="chevronRight" size={12} /></button></td>
+                  <td><button type="button" className="gw-link-button" onClick={event => { event.stopPropagation(); setDetail(item); }}>查看</button></td>
                 </tr>
               ))}</tbody>
             </table>
           </TableShell>
         )}
-      </Panel>
+      </DataPanel>
 
       <Drawer open={Boolean(detail)} title="审计详情" subtitle={detail ? `AUD-${detail.id}` : ''} onClose={() => setDetail(null)}>
         {detail && <div className="ops-detail-stack">

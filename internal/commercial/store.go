@@ -115,7 +115,7 @@ func (s *Store) ResetPeriods(ctx context.Context) (int, error) {
 	defer tx.Rollback()
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id,org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+		SELECT id,org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 		       total_micro_credits,overflow_policy,priority,reset_at,expire_at
 		FROM quota_accounts
 		WHERE status='active' AND period_type IN ('five_hour','weekly','monthly','quarterly','yearly')
@@ -125,7 +125,7 @@ func (s *Store) ResetPeriods(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	type expiredAccount struct {
-		orgID, contractID, ownerID          sql.NullInt64
+		orgID, ownerID                      sql.NullInt64
 		id, ownerType, sourceType, sourceID int64
 		ownerTypeText, sourceTypeText       string
 		sourceIDText, periodType, periodKey string
@@ -136,7 +136,7 @@ func (s *Store) ResetPeriods(ctx context.Context) (int, error) {
 	accounts := []expiredAccount{}
 	for rows.Next() {
 		item := expiredAccount{}
-		if err := rows.Scan(&item.id, &item.orgID, &item.contractID, &item.ownerTypeText, &item.ownerID,
+		if err := rows.Scan(&item.id, &item.orgID, &item.ownerTypeText, &item.ownerID,
 			&item.sourceTypeText, &item.sourceIDText, &item.periodType, &item.periodKey,
 			&item.total, &item.overflow, &item.priority, &item.resetAt, &item.expireAt); err != nil {
 			rows.Close()
@@ -160,11 +160,11 @@ func (s *Store) ResetPeriods(ctx context.Context) (int, error) {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+			INSERT INTO quota_accounts(org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 				total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,unit,reset_at,effective_at,expire_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,'active','credit',$12,now(),$13)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,'active','credit',$11,now(),$12)
 			ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO NOTHING`,
-			account.orgID, account.contractID, account.ownerTypeText, account.ownerID,
+			account.orgID, account.ownerTypeText, account.ownerID,
 			account.sourceTypeText, account.sourceIDText, account.periodType, nextKey,
 			account.total, account.overflow, account.priority, nextReset, account.expireAt); err != nil {
 			return 0, err

@@ -140,7 +140,7 @@ func (s *Store) Analysis(ctx context.Context, userID int64, filter AnalysisFilte
 		SELECT COALESCE(CAST(l.%s AS TEXT),''),COUNT(*),COUNT(*) FILTER (WHERE l.status='error'),
 			COALESCE(SUM(l.total_tokens),0),COALESCE(SUM(u.total_tokens),0),COALESCE(AVG(l.latency_ms),0),
 			COUNT(*) FILTER (WHERE l.error LIKE '%%rate limit%%')
-		FROM request_logs l LEFT JOIN usage_events u ON u.request_id=l.request_id
+		FROM request_logs l LEFT JOIN usage_requests u ON u.request_id=l.request_id
 		WHERE l.user_id=$1 AND l.created_at>=$2 AND l.created_at<$3
 		GROUP BY 1 ORDER BY 4 DESC`, dimension), userID, from, until)
 	if err != nil {
@@ -277,7 +277,7 @@ func (s *Store) metricValue(ctx context.Context, userID int64, metric string, mi
 	switch metric {
 	case "credit_usage":
 		var value float64
-		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_tokens),0) FROM usage_events WHERE user_id=$1 AND created_at>=now()-make_interval(mins=>$2)`, userID, minutes).Scan(&value)
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_tokens),0) FROM usage_requests WHERE user_id=$1 AND status IN ('success','partial_success') AND created_at>=now()-make_interval(mins=>$2)`, userID, minutes).Scan(&value)
 		return value, err
 	case "error_rate", "latency":
 		query := `SELECT COALESCE(COUNT(*) FILTER (WHERE status='error')::numeric/COUNT(*),0)`
@@ -398,9 +398,11 @@ func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer
 		SELECT o.id,o.name,o.status,o.health_score,o.risk_level,
 		       COALESCE((SELECT SUM(qa.remaining_micro_credits)/1000000 FROM quota_accounts qa
 		                 WHERE qa.org_id=o.id AND qa.owner_type='org' AND qa.status='active'),0),
-		       MAX(c.updated_at),o.created_at
-		FROM organizations o
-		LEFT JOIN contracts c ON c.org_id=o.id`
+		       GREATEST(
+		           COALESCE((SELECT MAX(cs.synced_at) FROM org_coding_plan_subscriptions cs WHERE cs.org_id=o.id),'-infinity'::timestamptz),
+		           COALESCE((SELECT MAX(ts.synced_at) FROM org_token_plan_subscriptions ts WHERE ts.org_id=o.id),'-infinity'::timestamptz)
+		       ),o.created_at
+		FROM organizations o`
 	args := []any{}
 	if riskLevel == "low" || riskLevel == "medium" || riskLevel == "high" {
 		query += ` WHERE o.risk_level=$1`
@@ -416,7 +418,7 @@ func (s *Store) ListCustomers(ctx context.Context, riskLevel string) ([]Customer
 	for rows.Next() {
 		item := Customer{}
 		if err := rows.Scan(&item.ID, &item.Name, &item.Status, &item.HealthScore, &item.RiskLevel,
-			&item.RemainingCredits, &item.ContractSyncedAt, &item.CreatedAt); err != nil {
+			&item.RemainingCredits, &item.SubscriptionSyncedAt, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -430,23 +432,30 @@ func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerD
 		SELECT o.id,o.name,o.status,o.health_score,o.risk_level,
 		       COALESCE((SELECT SUM(qa.remaining_micro_credits)/1000000 FROM quota_accounts qa
 		                 WHERE qa.org_id=o.id AND qa.owner_type='org' AND qa.status='active'),0),
-		       MAX(c.updated_at),o.created_at
+		       GREATEST(
+		           COALESCE((SELECT MAX(cs.synced_at) FROM org_coding_plan_subscriptions cs WHERE cs.org_id=o.id),'-infinity'::timestamptz),
+		           COALESCE((SELECT MAX(ts.synced_at) FROM org_token_plan_subscriptions ts WHERE ts.org_id=o.id),'-infinity'::timestamptz)
+		       ),o.created_at
 		FROM organizations o
-		LEFT JOIN contracts c ON c.org_id=o.id
 		WHERE o.id=$1 GROUP BY o.id`, customerID).
 		Scan(&detail.Customer.ID, &detail.Customer.Name, &detail.Customer.Status, &detail.Customer.HealthScore,
-			&detail.Customer.RiskLevel, &detail.Customer.RemainingCredits, &detail.Customer.ContractSyncedAt, &detail.Customer.CreatedAt)
+			&detail.Customer.RiskLevel, &detail.Customer.RemainingCredits, &detail.Customer.SubscriptionSyncedAt, &detail.Customer.CreatedAt)
 	if err != nil {
 		return detail, err
 	}
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(c.billing_mode,'未签约'),COUNT(DISTINCT k.id) FILTER (WHERE k.status='active'),COUNT(DISTINCT s.id)
+		SELECT COALESCE(
+		           (SELECT p.name||'（Coding Plan · '||cs.tier||'）' FROM org_coding_plan_subscriptions cs
+		            LEFT JOIN plans p ON p.id=cs.plan_id
+		            WHERE cs.org_id=o.id AND cs.status='active' ORDER BY cs.id DESC LIMIT 1),
+		           (SELECT p.name||'（Token Plan · '||ts.tier||'）' FROM org_token_plan_subscriptions ts
+		            LEFT JOIN plans p ON p.id=ts.plan_id
+		            WHERE ts.org_id=o.id AND ts.status='active' ORDER BY ts.id DESC LIMIT 1),
+		           '未订阅'),COUNT(DISTINCT k.id) FILTER (WHERE k.status='active'),COUNT(DISTINCT s.id)
 		FROM organizations o
-		LEFT JOIN contracts c ON c.org_id=o.id AND c.status='active'
-			AND c.effective_at<=now() AND (c.expires_at IS NULL OR c.expires_at>now())
 		LEFT JOIN api_keys k ON k.org_id=o.id
 		LEFT JOIN seats s ON s.org_id=o.id
-		WHERE o.id=$1 GROUP BY c.billing_mode`, customerID).
+		WHERE o.id=$1`, customerID).
 		Scan(&detail.Plan, &detail.ActiveKeys, &detail.Seats); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return detail, err
 	}
@@ -484,6 +493,205 @@ func (s *Store) CustomerDetail(ctx context.Context, customerID int64) (CustomerD
 		detail.Audits = append(detail.Audits, item)
 	}
 	return detail, rows.Err()
+}
+
+// ---- Customer subscriptions (ops console, manual provisioning until the
+// business system integration is live) ----
+
+func orgSubscriptionTable(planType string) (table, seatType string, err error) {
+	switch planType {
+	case "coding_plan":
+		return "org_coding_plan_subscriptions", "coding_plan", nil
+	case "token_plan":
+		return "org_token_plan_subscriptions", "token_plan", nil
+	default:
+		return "", "", errors.New("plan_type must be coding_plan or token_plan")
+	}
+}
+
+// ListOrgSubscriptions returns every subscription record of one plan type
+// with per-org allocated seat counts and CNY balance context.
+func (s *Store) ListOrgSubscriptions(ctx context.Context, planType string) (OrgSubscriptionList, error) {
+	table, seatType, err := orgSubscriptionTable(planType)
+	if err != nil {
+		return OrgSubscriptionList{}, err
+	}
+	creditsSelect := "cs.five_hour_credits_micro,cs.weekly_credits_micro,cs.monthly_credits_micro"
+	if planType == "token_plan" {
+		creditsSelect = "0,0,cs.monthly_credits_micro"
+	}
+	query := fmt.Sprintf(`
+		SELECT cs.id,cs.org_id,o.name,o.code,
+		       COALESCE(p.name,''),COALESCE(cs.plan_version_id,0),COALESCE(pv.version_no,0),
+		       COALESCE(pv.status,''),COALESCE(pv.price_cny_micro,0),pv.created_at,
+		       cs.tier,cs.seat_count,cs.external_id,cs.status,cs.effective_at,cs.expires_at,cs.synced_at,
+		       %s,
+		       (SELECT COUNT(*) FROM seats s
+		        WHERE s.org_id=cs.org_id AND s.seat_type=$1 AND s.status='active'),
+		       COALESCE((SELECT SUM(qa.remaining_micro_credits) FROM quota_accounts qa
+		                 WHERE qa.org_id=cs.org_id AND qa.unit='cny' AND qa.status='active'),0)
+		FROM %s cs
+		JOIN organizations o ON o.id=cs.org_id
+		LEFT JOIN plans p ON p.id=cs.plan_id
+		LEFT JOIN plan_versions pv ON pv.id=cs.plan_version_id
+		ORDER BY cs.id DESC`, creditsSelect, table)
+	rows, err := s.db.QueryContext(ctx, query, seatType)
+	if err != nil {
+		return OrgSubscriptionList{}, err
+	}
+	defer rows.Close()
+	list := OrgSubscriptionList{Items: []OrgSubscription{}}
+	for rows.Next() {
+		item := OrgSubscription{}
+		var expiresAt, versionCreatedAt sql.NullTime
+		if err := rows.Scan(&item.ID, &item.OrgID, &item.OrgName, &item.OrgCode,
+			&item.PlanName, &item.PlanVersionID, &item.VersionNo,
+			&item.VersionStatus, &item.VersionPrice, &versionCreatedAt,
+			&item.Tier, &item.SeatCount, &item.ExternalID, &item.Status,
+			&item.EffectiveAt, &expiresAt, &item.SyncedAt,
+			&item.FiveHourCredits, &item.WeeklyCredits, &item.MonthlyCredits,
+			&item.AllocatedSeats, &item.OrgBalanceCNY); err != nil {
+			return OrgSubscriptionList{}, err
+		}
+		if expiresAt.Valid {
+			v := expiresAt.Time
+			item.ExpiresAt = &v
+		}
+		if versionCreatedAt.Valid {
+			v := versionCreatedAt.Time
+			item.VersionCreatedAt = &v
+		}
+		list.Items = append(list.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return OrgSubscriptionList{}, err
+	}
+	seen := map[int64]bool{}
+	for _, item := range list.Items {
+		list.Summary.TotalSeats += int64(item.SeatCount)
+		list.Summary.TotalAllocatedSeats += item.AllocatedSeats
+		if !seen[item.OrgID] {
+			seen[item.OrgID] = true
+			list.Summary.CustomerCount++
+		}
+	}
+	return list, nil
+}
+
+// ProvisionOrgSubscriptionInput is the ops-console activation form.
+type ProvisionOrgSubscriptionInput struct {
+	OrgID         int64
+	PlanVersionID int64
+	SeatCount     int
+	ExpiresAt     *time.Time
+}
+
+// ProvisionOrgSubscription activates a customer subscription from the plan
+// catalog. Entitlement amounts are snapshotted from the plan version's seat
+// template; no credits ledger is issued here (seat windows are provisioned by
+// the seat_issue flow and organization balances are synced by the business
+// system). An existing active subscription of the same type is expired first:
+// latest provisioning wins, matching the sync semantics.
+func (s *Store) ProvisionOrgSubscription(ctx context.Context, input ProvisionOrgSubscriptionInput) (OrgSubscription, error) {
+	if input.SeatCount <= 0 {
+		return OrgSubscription{}, errors.New("seat_count must be positive")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return OrgSubscription{}, err
+	}
+	defer tx.Rollback()
+
+	var planID, versionID int64
+	var planName, billingMode, tier string
+	var validityDays sql.NullInt64
+	err = tx.QueryRowContext(ctx, `
+		SELECT pv.id,pv.plan_id,p.name,p.billing_mode,pv.tier,COALESCE(pv.validity_days,0)
+		FROM plan_versions pv JOIN plans p ON p.id=pv.plan_id
+		WHERE pv.id=$1 AND pv.status='active' AND p.status='active'`, input.PlanVersionID).
+		Scan(&versionID, &planID, &planName, &billingMode, &tier, &validityDays)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OrgSubscription{}, errors.New("plan version must be active")
+	}
+	if err != nil {
+		return OrgSubscription{}, err
+	}
+	table, seatType, err := orgSubscriptionTable(billingMode)
+	if err != nil {
+		return OrgSubscription{}, errors.New("plan billing_mode must be coding_plan or token_plan")
+	}
+
+	var orgName, orgCode string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT name,code FROM organizations WHERE id=$1 AND status='active'`, input.OrgID).
+		Scan(&orgName, &orgCode); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return OrgSubscription{}, errors.New("organization must be active")
+		}
+		return OrgSubscription{}, err
+	}
+
+	var fiveHour, weekly, monthly int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT five_hour_credits,weekly_credits,monthly_credits
+		FROM plan_version_seat_templates WHERE plan_version_id=$1 AND seat_type=$2`,
+		versionID, seatType).Scan(&fiveHour, &weekly, &monthly)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return OrgSubscription{}, err
+	}
+
+	expiresAt := input.ExpiresAt
+	if expiresAt == nil {
+		days := validityDays.Int64
+		if days <= 0 {
+			days = 365
+		}
+		defaultExpiry := time.Now().AddDate(0, 0, int(days))
+		expiresAt = &defaultExpiry
+	}
+
+	externalID := fmt.Sprintf("ops-manual-%d", time.Now().UnixNano())
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		`UPDATE %s SET status='expired',updated_at=now() WHERE org_id=$1 AND status='active'`, table),
+		input.OrgID); err != nil {
+		return OrgSubscription{}, err
+	}
+
+	item := OrgSubscription{
+		OrgID: input.OrgID, OrgName: orgName, OrgCode: orgCode,
+		PlanName: planName, PlanVersionID: versionID, Tier: tier,
+		SeatCount: input.SeatCount, ExternalID: externalID, Status: "active",
+		ExpiresAt: expiresAt, FiveHourCredits: fiveHour * 1_000_000,
+		WeeklyCredits: weekly * 1_000_000, MonthlyCredits: monthly * 1_000_000,
+	}
+	var effectiveAt, syncedAt time.Time
+	insertColumns := "(org_id,plan_id,plan_version_id,external_id,tier,seat_count,five_hour_credits_micro,weekly_credits_micro,monthly_credits_micro,status,expires_at)"
+	insertValues := "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'active',$10)"
+	insertArgs := []any{input.OrgID, planID, versionID, externalID, tier, input.SeatCount,
+		item.FiveHourCredits, item.WeeklyCredits, item.MonthlyCredits, expiresAt}
+	if seatType == "token_plan" {
+		// Token Plan records only carry the natural-month grant.
+		insertColumns = "(org_id,plan_id,plan_version_id,external_id,tier,seat_count,monthly_credits_micro,status,expires_at)"
+		insertValues = "VALUES($1,$2,$3,$4,$5,$6,$7,'active',$8)"
+		insertArgs = []any{input.OrgID, planID, versionID, externalID, tier, input.SeatCount,
+			item.MonthlyCredits, expiresAt}
+	}
+	err = tx.QueryRowContext(ctx, fmt.Sprintf(
+		`INSERT INTO %s%s %s RETURNING id,effective_at,synced_at`, table, insertColumns, insertValues),
+		insertArgs...).
+		Scan(&item.ID, &effectiveAt, &syncedAt)
+	if err != nil {
+		return OrgSubscription{}, err
+	}
+	item.EffectiveAt = effectiveAt
+	item.SyncedAt = syncedAt
+
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM seats WHERE org_id=$1 AND seat_type=$2 AND status='active'`,
+		input.OrgID, seatType).Scan(&item.AllocatedSeats); err != nil {
+		return OrgSubscription{}, err
+	}
+	return item, tx.Commit()
 }
 
 func (s *Store) ListPlanCatalog(ctx context.Context) ([]PlanCatalog, error) {
@@ -695,17 +903,24 @@ func (s *Store) CreateReconciliationRun(ctx context.Context, from, until time.Ti
 		{"missing_usage", `
 			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
 			SELECT $1,l.user_id,l.request_id,'missing_usage',0 FROM request_logs l
-			LEFT JOIN usage_events u ON u.request_id=l.request_id
-			WHERE l.created_at>=$2 AND l.created_at<$3 AND l.status='success' AND u.id IS NULL`},
+			LEFT JOIN usage_requests u ON u.request_id=l.request_id
+			WHERE l.created_at>=$2 AND l.created_at<$3
+			  AND l.status IN ('success','partial_success') AND u.id IS NULL`},
 		{"missing_billing", `
 			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
-			SELECT $1,u.user_id,u.request_id,'missing_billing',0 FROM usage_events u
-			WHERE u.created_at>=$2 AND u.created_at<$3 AND u.status='settled' AND NOT EXISTS (
-				SELECT 1 FROM ledger_entries le WHERE le.event_id=u.event_id AND le.entry_type='debit')`},
+			SELECT $1,u.user_id,u.request_id,'missing_billing',0 FROM usage_requests u
+			WHERE u.created_at>=$2 AND u.created_at<$3
+			  AND u.billing_status IN ('pending','uncertain') AND u.settled_at IS NULL
+			  AND NOT EXISTS (
+			    SELECT 1 FROM billing_transactions b
+			    WHERE b.request_id=u.request_id AND b.status='committed')`},
 		{"frozen_leak", `
 			INSERT INTO reconciliation_differences(run_id,user_id,request_id,difference_type,amount)
-			SELECT $1,f.user_id,f.request_id,'frozen_leak',f.credits FROM frozen_reservations f
-			WHERE f.created_at>=$2 AND f.created_at<$3 AND f.status='held' AND f.expires_at<now()`},
+			SELECT $1,k.user_id,f.request_id,'frozen_leak',f.estimated_micro_credits
+			FROM quota_frozen_records f
+			LEFT JOIN api_keys k ON k.id=f.api_key_id
+			WHERE f.created_at>=$2 AND f.created_at<$3
+			  AND f.status='held' AND f.expires_at<now()`},
 	}
 	for _, statement := range statements {
 		result, err := tx.ExecContext(ctx, statement.query, item.ID, from, until)
@@ -791,9 +1006,13 @@ func (s *Store) ReverseReconciliationDifference(ctx context.Context, differenceI
 		return item, errors.New("reversal approval required")
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO compensation_tasks(event_id,operation,reason,status,completed_at)
-		VALUES($1,'reversal',$2,'completed',now())`,
-		fmt.Sprintf("reconciliation-%d", differenceID), "reconciliation difference reversal"); err != nil {
+		INSERT INTO outbox_events(event_id,topic,event_key,event_type,aggregate_type,aggregate_id,payload,headers,status)
+		VALUES($1,'billing.reversal',$1,'reconciliation.reversal','reconciliation',$2,
+		       jsonb_build_object('difference_id',$2::bigint,'amount',$3::bigint,'reason',$4::text),
+		       '{}'::jsonb,'pending')
+		ON CONFLICT (event_id) DO NOTHING`,
+		fmt.Sprintf("reconciliation-reversal-%d", differenceID), strconv.FormatInt(differenceID, 10),
+		item.Amount, "reconciliation difference reversal"); err != nil {
 		return item, err
 	}
 	if err := tx.QueryRowContext(ctx, `
@@ -871,8 +1090,8 @@ func (s *Store) OperationsMetrics(ctx context.Context, from time.Time) (Operatio
 	} else {
 		metrics.QPS, metrics.SuccessRate = 0, 1
 	}
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_events WHERE status='pending'`).Scan(&metrics.BillingPending)
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_outbox WHERE published_at IS NULL`).Scan(&metrics.MQLag)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_requests WHERE billing_status IN ('pending','uncertain')`).Scan(&metrics.BillingPending)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM outbox_events WHERE status='pending'`).Scan(&metrics.MQLag)
 	return metrics, nil
 }
 
@@ -1136,6 +1355,8 @@ type RatioScheduleInput struct {
 	StartTime   string
 	EndTime     string
 	Priority    int64
+	EffectiveAt *time.Time
+	ExpiresAt   *time.Time
 	CalendarIDs []int64
 }
 
@@ -1147,10 +1368,11 @@ func (s *Store) CreateRatioSchedule(ctx context.Context, input RatioScheduleInpu
 	defer tx.Rollback()
 	var id int64
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO ratio_schedules(name,scope_type,org_id,scene,timezone,days_of_week,start_time,end_time,priority)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		INSERT INTO ratio_schedules(name,scope_type,org_id,scene,timezone,days_of_week,start_time,end_time,priority,effective_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,now()),$11) RETURNING id`,
 		input.Name, input.ScopeType, input.OrgID, input.Scene, input.Timezone,
-		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority).Scan(&id); err != nil {
+		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority,
+		input.EffectiveAt, input.ExpiresAt).Scan(&id); err != nil {
 		return RatioSchedule{}, err
 	}
 	if err := bindScheduleCalendars(ctx, tx, id, input.CalendarIDs); err != nil {
@@ -1170,10 +1392,12 @@ func (s *Store) UpdateRatioSchedule(ctx context.Context, id int64, input RatioSc
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `
 		UPDATE ratio_schedules SET name=$2,scope_type=$3,org_id=$4,scene=$5,timezone=$6,
-			days_of_week=$7,start_time=$8,end_time=$9,priority=$10
+			days_of_week=$7,start_time=$8,end_time=$9,priority=$10,
+			effective_at=COALESCE($11,effective_at),expires_at=$12
 		WHERE id=$1`,
 		id, input.Name, input.ScopeType, input.OrgID, input.Scene, input.Timezone,
-		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority)
+		intSliceToSmallintArray(input.DaysOfWeek), input.StartTime, input.EndTime, input.Priority,
+		input.EffectiveAt, input.ExpiresAt)
 	if err != nil {
 		return RatioSchedule{}, err
 	}
@@ -1779,97 +2003,3 @@ func (s *Store) getPlanShell(ctx context.Context, planID int64) (PlanShell, erro
 	return item, err
 }
 
-// SignOrganizationPlan binds a contract to a published plan version and applies
-// its quota entitlement to the organization's canonical quota accounts.
-func (s *Store) SignOrganizationPlan(ctx context.Context, orgID, planVersionID int64, effectiveAt, expiresAt *time.Time, actorID int64) (ContractInfo, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ContractInfo{}, err
-	}
-	defer tx.Rollback()
-
-	var planID int64
-	var planCode, billingMode, periodType, overflow string
-	var baseCredits, balanceCredits int64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT pv.plan_id,p.code,pv.billing_mode,pv.period_type,pv.overflow_policy,pv.base_credits,pv.balance_credits
-		FROM plan_versions pv JOIN plans p ON p.id=pv.plan_id
-		WHERE pv.id=$1 AND pv.status='active' AND p.status='active'`, planVersionID).
-		Scan(&planID, &planCode, &billingMode, &periodType, &overflow, &baseCredits, &balanceCredits); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ContractInfo{}, fmt.Errorf("plan version must be active")
-		}
-		return ContractInfo{}, err
-	}
-
-	var contractID int64
-	var contractNo string
-	err = tx.QueryRowContext(ctx, `
-		SELECT id,contract_no FROM contracts WHERE org_id=$1 AND status IN ('draft','active')
-		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, orgID).Scan(&contractID, &contractNo)
-	if errors.Is(err, sql.ErrNoRows) {
-		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO contracts(org_id,contract_no,billing_mode,status,effective_at,expires_at,plan_id,plan_version_id)
-			VALUES($1,$1||'-PLAN-'||$2::text,$3,'active',COALESCE($4,now()),$5,$6,$7)
-			RETURNING id,contract_no`,
-			orgID, planID, billingMode, effectiveAt, expiresAt, planID, planVersionID).Scan(&contractID, &contractNo); err != nil {
-			return ContractInfo{}, err
-		}
-	} else if err != nil {
-		return ContractInfo{}, err
-	} else if _, err := tx.ExecContext(ctx, `
-		UPDATE contracts SET billing_mode=$3,plan_id=$4,plan_version_id=$5,status='active',updated_at=now()
-		WHERE id=$1 AND org_id=$2`, contractID, orgID, billingMode, planID, planVersionID); err != nil {
-		return ContractInfo{}, err
-	}
-
-	switch billingMode {
-	case "balance", "api":
-		// API mode relies on recharge (balance_issue) events; balance_credits acts as
-		// an optional promotional starting balance granted at signing time.
-		if balanceCredits > 0 {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
-					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
-				VALUES($1,$2,'org',$1,'balance',$3,'one_time',$4,$5,$5,'reject',50,'active',now(),$6)
-				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
-					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
-				orgID, contractID, "plan:balance:"+planCode, "one_time", balanceCredits*1000000, expiresAt); err != nil {
-				return ContractInfo{}, err
-			}
-		}
-	case "period", "coding_plan":
-		// Coding Plan seats receive five-hour/weekly/monthly entitlements via seat_issue;
-		// base_credits optionally provisions an organization-level package on top.
-		if baseCredits > 0 {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
-					total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,effective_at,expire_at)
-				VALUES($1,$2,'org',$1,'period_package',$3,$4,$4||':'||to_char(now(),'YYYY-MM-DD'),$5,$5,$6,40,'active',now(),$7)
-				ON CONFLICT (org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
-					remaining_micro_credits=EXCLUDED.remaining_micro_credits,status='active',updated_at=now()`,
-				orgID, contractID, "plan:package:"+planCode, periodType, baseCredits*1000000, overflow, expiresAt); err != nil {
-				return ContractInfo{}, err
-			}
-		}
-	case "token_plan":
-		// Token Plan entitlements are provisioned per seat via seat_issue; nothing is
-		// generated at organization level beyond the contract binding itself.
-	}
-
-	if err := tx.Commit(); err != nil {
-		return ContractInfo{}, err
-	}
-	return ContractInfo{ID: contractID, OrgID: orgID, ContractNo: contractNo, BillingMode: billingMode,
-		Status: "active", PlanID: &planID, PlanVersionID: &planVersionID}, nil
-}
-
-type ContractInfo struct {
-	ID            int64  `json:"id"`
-	OrgID         int64  `json:"org_id"`
-	ContractNo    string `json:"contract_no"`
-	BillingMode   string `json:"billing_mode"`
-	Status        string `json:"status"`
-	PlanID        *int64 `json:"plan_id,omitempty"`
-	PlanVersionID *int64 `json:"plan_version_id,omitempty"`
-}

@@ -136,16 +136,20 @@ type Organization struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-type Contract struct {
+// Subscription is a synced plan record from the business system. It replaces
+// the former contract concept: Coding Plan and Token Plan subscriptions live
+// in dedicated tables and are projected into this runtime view on auth.
+type Subscription struct {
 	ID          int64      `json:"id"`
 	OrgID       int64      `json:"org_id"`
-	ContractNo  string     `json:"contract_no"`
-	BillingMode string     `json:"billing_mode"`
+	Type        string     `json:"type"` // coding_plan | token_plan
+	ExternalID  string     `json:"external_id"`
+	Tier        string     `json:"tier,omitempty"`
 	PlanCode    string     `json:"plan_code,omitempty"`
 	PlanModels  []string   `json:"plan_models,omitempty"`
 	Status      string     `json:"status"`
-	EffectiveAt time.Time  `json:"effective_at"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	PlanLimits  GatewayLimits `json:"plan_limits,omitempty"`
 }
 
 type Seat struct {
@@ -176,7 +180,7 @@ type GatewayContext struct {
 	APIKey       APIKey        `json:"api_key"`
 	User         User          `json:"user"`
 	Organization *Organization `json:"organization,omitempty"`
-	Contract     *Contract     `json:"contract,omitempty"`
+	Subscription *Subscription `json:"subscription,omitempty"`
 	Seat         *Seat         `json:"seat,omitempty"`
 	Limits       GatewayLimits `json:"limits"`
 	Role         string        `json:"-"`

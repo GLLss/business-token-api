@@ -52,10 +52,11 @@ type OutboxEvent struct {
 	CreatedAt     time.Time         `json:"created_at"`
 }
 
-type ContractEvent struct {
-	EventID    string         `json:"event_id"`
-	EventType  string         `json:"event_type"`
-	OrgID      int64          `json:"org_id"`
-	ContractID *int64         `json:"contract_id,omitempty"`
-	Payload    map[string]any `json:"payload"`
+// EntitlementEvent is synced from the business system: balances, plan
+// subscriptions and seat entitlements. There is no contract concept here.
+type EntitlementEvent struct {
+	EventID   string         `json:"event_id"`
+	EventType string         `json:"event_type"`
+	OrgID     int64          `json:"org_id"`
+	Payload   map[string]any `json:"payload"`
 }

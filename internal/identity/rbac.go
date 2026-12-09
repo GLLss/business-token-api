@@ -42,6 +42,7 @@ var roleMenus = map[string][]Menu{
 	RoleOpsFinanceAdmin: {
 		{Title: "运营概览", Path: "/ops/overview"},
 		{Title: "客户管理", Path: "/ops/organizations"},
+		{Title: "客户订阅", Path: "/ops/customer-subscriptions"},
 		{Title: "审计日志", Path: "/ops/audit"},
 		{Title: "倍率管理", Path: "/ops/ratios"},
 		{Title: "Coding Plan", Path: "/ops/coding-plans"},
@@ -87,6 +88,7 @@ func opsMenus(includeUsers bool) []Menu {
 	menus := []Menu{
 		{Title: "运营概览", Path: "/ops/overview"},
 		{Title: "客户管理", Path: "/ops/organizations"},
+		{Title: "客户订阅", Path: "/ops/customer-subscriptions"},
 	}
 	if includeUsers {
 		menus = append(menus, Menu{Title: "用户管理", Path: "/ops/users"})

@@ -134,7 +134,7 @@ type Customer struct {
 	HealthScore      int        `json:"health_score"`
 	RiskLevel        string     `json:"risk_level"`
 	RemainingCredits int64      `json:"remaining_credits"`
-	ContractSyncedAt *time.Time `json:"contract_synced_at,omitempty"`
+	SubscriptionSyncedAt *time.Time `json:"subscription_synced_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 }
 
@@ -152,6 +152,43 @@ type AuditActivity struct {
 	ResourceID   int64     `json:"resource_id"`
 	Action       string    `json:"action"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+// OrgSubscription is one customer subscription record (ops console view).
+type OrgSubscription struct {
+	ID               int64      `json:"id"`
+	OrgID            int64      `json:"org_id"`
+	OrgName          string     `json:"org_name"`
+	OrgCode          string     `json:"org_code"`
+	PlanName         string     `json:"plan_name"`
+	PlanVersionID    int64      `json:"plan_version_id"`
+	VersionNo        int64      `json:"version_no"`
+	VersionStatus    string     `json:"version_status"`
+	VersionPrice     int64      `json:"version_price_cny_micro"`
+	VersionCreatedAt *time.Time `json:"version_created_at,omitempty"`
+	Tier             string     `json:"tier"`
+	SeatCount        int        `json:"seat_count"`
+	AllocatedSeats   int64      `json:"allocated_seats"`
+	ExternalID       string     `json:"external_id"`
+	Status           string     `json:"status"`
+	EffectiveAt      time.Time  `json:"effective_at"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	SyncedAt         time.Time  `json:"synced_at"`
+	FiveHourCredits  int64      `json:"five_hour_credits_micro"`
+	WeeklyCredits    int64      `json:"weekly_credits_micro"`
+	MonthlyCredits   int64      `json:"monthly_credits_micro"`
+	OrgBalanceCNY    int64      `json:"org_balance_cny_micro"`
+}
+
+type OrgSubscriptionSummary struct {
+	CustomerCount       int   `json:"customer_count"`
+	TotalSeats          int64 `json:"total_seats"`
+	TotalAllocatedSeats int64 `json:"total_allocated_seats"`
+}
+
+type OrgSubscriptionList struct {
+	Items   []OrgSubscription      `json:"items"`
+	Summary OrgSubscriptionSummary `json:"summary"`
 }
 
 type PlanCatalog struct {

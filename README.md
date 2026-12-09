@@ -72,4 +72,4 @@ Credits 与模型定价解耦：模型除元定价外配置抵扣系数，模型
 - 合同事件同步接口、用量报表与对账查询接口。
 - Worker 会处理遗留 Outbox、发布网关 Outbox、释放过期冻结、执行周期重置与对账。
 
-配置 `INTERNAL_EVENTS_TOKEN` 后，`/internal/contract-events` 等内部接口要求 `X-Internal-Token`；本地默认仅允许 loopback 调用。生产部署必须显式配置 Kafka 发布器并验证 `acks=all`，当前仓库实现优先保证 DB Outbox/WAL 兜底链路。
+配置 `INTERNAL_EVENTS_TOKEN` 后，`/internal/entitlement-events` 等内部接口要求 `X-Internal-Token`（业务系统通过该接口同步客户余额、Coding Plan / Token Plan 订阅与席位权益，本系统不存储合同信息）；本地默认仅允许 loopback 调用。生产部署必须显式配置 Kafka 发布器并验证 `acks=all`，当前仓库实现优先保证 DB Outbox/WAL 兜底链路。

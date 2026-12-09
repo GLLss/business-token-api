@@ -14,7 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func contractTestDatabase(t *testing.T) *sql.DB {
+func entitlementTestDatabase(t *testing.T) *sql.DB {
 	t.Helper()
 	databaseURL := os.Getenv("GOVERNANCE_TEST_POSTGRES")
 	if databaseURL == "" {
@@ -36,7 +36,7 @@ func contractTestDatabase(t *testing.T) *sql.DB {
 }
 
 func TestSeatIssueProvisionsCodingPlanSeatEntitlements(t *testing.T) {
-	database := contractTestDatabase(t)
+	database := entitlementTestDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	store := NewDBStore(database, nil, "")
@@ -54,8 +54,8 @@ func TestSeatIssueProvisionsCodingPlanSeatEntitlements(t *testing.T) {
 	defer database.ExecContext(ctx, `DELETE FROM plans WHERE code=$1`, planCode)
 	defer database.ExecContext(ctx, `DELETE FROM seats WHERE seat_key=$1`, "three-modes-coding-seat")
 	defer database.ExecContext(ctx, `DELETE FROM quota_accounts WHERE source_id LIKE 'plan:%'||$1`, planCode)
-	defer database.ExecContext(ctx, `DELETE FROM contract_sync_events WHERE event_id LIKE 'three-modes-coding-%'`)
-	defer database.ExecContext(ctx, `UPDATE contracts SET plan_id=NULL,plan_version_id=NULL,billing_mode='hybrid',updated_at=now() WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND plan_id IS NOT NULL`)
+	defer database.ExecContext(ctx, `DELETE FROM entitlement_sync_events WHERE event_id LIKE 'three-modes-coding-%'`)
+	defer database.ExecContext(ctx, `DELETE FROM org_coding_plan_subscriptions WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND external_id='three-modes-coding-sub'`)
 
 	version, err := govStore.CreatePlan(ctx, planCode, "Three Modes Coding Test", "integration", "coding_plan", "advanced", governance.PlanVersionInput{
 		BillingMode: "coding_plan", Tier: "advanced", PriceCNYMicro: 199_000_000,
@@ -86,11 +86,20 @@ func TestSeatIssueProvisionsCodingPlanSeatEntitlements(t *testing.T) {
 	if err := database.QueryRowContext(ctx, `SELECT user_id FROM org_users WHERE org_id=$1 ORDER BY user_id LIMIT 1`, orgID).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := govStore.SignOrganizationPlan(ctx, orgID, version.ID, nil, nil, creatorID); err != nil {
-		t.Fatal(err)
+	subscribeEvent := EntitlementEvent{
+		EventID:   fmt.Sprintf("three-modes-coding-sub-%d", time.Now().UnixNano()),
+		EventType: "coding_plan_subscribe", OrgID: orgID,
+		Payload: map[string]any{
+			"external_id": "three-modes-coding-sub", "plan_id": float64(version.PlanID),
+			"plan_version_id": float64(version.ID), "tier": "advanced", "seat_count": float64(3),
+			"five_hour_credits": float64(300000), "weekly_credits": float64(1500000), "monthly_credits": float64(6000000),
+		},
+	}
+	if err := store.ApplyEntitlementEvent(ctx, subscribeEvent); err != nil {
+		t.Fatalf("apply coding_plan_subscribe: %v", err)
 	}
 
-	event := ContractEvent{
+	event := EntitlementEvent{
 		EventID:   fmt.Sprintf("three-modes-coding-seat-%d", time.Now().UnixNano()),
 		EventType: "seat_issue", OrgID: orgID,
 		Payload: map[string]any{
@@ -98,11 +107,11 @@ func TestSeatIssueProvisionsCodingPlanSeatEntitlements(t *testing.T) {
 			"seat_type": "coding_plan", "plan_id": float64(version.PlanID), "status": "active",
 		},
 	}
-	if err := store.ApplyContractEvent(ctx, event); err != nil {
+	if err := store.ApplyEntitlementEvent(ctx, event); err != nil {
 		t.Fatalf("apply seat_issue: %v", err)
 	}
 	// Replaying the same event must stay idempotent at the contract-event level.
-	if err := store.ApplyContractEvent(ctx, event); err != nil {
+	if err := store.ApplyEntitlementEvent(ctx, event); err != nil {
 		t.Fatalf("replay seat_issue: %v", err)
 	}
 
@@ -169,7 +178,7 @@ func TestSeatIssueProvisionsCodingPlanSeatEntitlements(t *testing.T) {
 }
 
 func TestTokenPlanSeatIssueCreatesMonthlySeatQuota(t *testing.T) {
-	database := contractTestDatabase(t)
+	database := entitlementTestDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	store := NewDBStore(database, nil, "")
@@ -187,8 +196,8 @@ func TestTokenPlanSeatIssueCreatesMonthlySeatQuota(t *testing.T) {
 	defer database.ExecContext(ctx, `DELETE FROM plans WHERE code=$1`, planCode)
 	defer database.ExecContext(ctx, `DELETE FROM seats WHERE seat_key=$1`, "three-modes-token-seat")
 	defer database.ExecContext(ctx, `DELETE FROM quota_accounts WHERE source_id LIKE 'plan:%'||$1`, planCode)
-	defer database.ExecContext(ctx, `DELETE FROM contract_sync_events WHERE event_id LIKE 'three-modes-token-%'`)
-	defer database.ExecContext(ctx, `UPDATE contracts SET plan_id=NULL,plan_version_id=NULL,billing_mode='hybrid',updated_at=now() WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND plan_id IS NOT NULL`)
+	defer database.ExecContext(ctx, `DELETE FROM entitlement_sync_events WHERE event_id LIKE 'three-modes-token-%'`)
+	defer database.ExecContext(ctx, `DELETE FROM org_token_plan_subscriptions WHERE org_id=(SELECT id FROM organizations ORDER BY id LIMIT 1) AND external_id='three-modes-token-sub'`)
 
 	version, err := govStore.CreatePlan(ctx, planCode, "Three Modes Token Test", "integration", "token_plan", "basic", governance.PlanVersionInput{
 		BillingMode: "token_plan", Tier: "basic", PriceCNYMicro: 499_000_000,
@@ -219,10 +228,26 @@ func TestTokenPlanSeatIssueCreatesMonthlySeatQuota(t *testing.T) {
 	if err := database.QueryRowContext(ctx, `SELECT user_id FROM org_users WHERE org_id=$1 ORDER BY user_id LIMIT 1`, orgID).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := govStore.SignOrganizationPlan(ctx, orgID, version.ID, nil, nil, creatorID); err != nil {
+	subscribeEvent := EntitlementEvent{
+		EventID:   fmt.Sprintf("three-modes-token-sub-%d", time.Now().UnixNano()),
+		EventType: "token_plan_subscribe", OrgID: orgID,
+		Payload: map[string]any{
+			"external_id": "three-modes-token-sub", "plan_id": float64(version.PlanID),
+			"plan_version_id": float64(version.ID), "tier": "basic", "seat_count": float64(2),
+			"monthly_credits": float64(2000000),
+		},
+	}
+	if err := store.ApplyEntitlementEvent(ctx, subscribeEvent); err != nil {
+		t.Fatalf("apply token_plan_subscribe: %v", err)
+	}
+	var tokenSubStatus string
+	if err := database.QueryRowContext(ctx, `SELECT status FROM org_token_plan_subscriptions WHERE org_id=$1 AND external_id='three-modes-token-sub'`, orgID).Scan(&tokenSubStatus); err != nil {
 		t.Fatal(err)
 	}
-	// Token Plan signing must not create organization-level entitlement accounts.
+	if tokenSubStatus != "active" {
+		t.Fatalf("token subscription status = %s, want active", tokenSubStatus)
+	}
+	// Token Plan subscription records must not create organization-level entitlement accounts.
 	var orgQuotaCount int
 	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM quota_accounts WHERE org_id=$1 AND source_id LIKE 'plan:%'||$2`, orgID, planCode).Scan(&orgQuotaCount); err != nil {
 		t.Fatal(err)
@@ -231,7 +256,7 @@ func TestTokenPlanSeatIssueCreatesMonthlySeatQuota(t *testing.T) {
 		t.Fatalf("token_plan must not create org-level quota accounts, got %d", orgQuotaCount)
 	}
 
-	if err := store.ApplyContractEvent(ctx, ContractEvent{
+	if err := store.ApplyEntitlementEvent(ctx, EntitlementEvent{
 		EventID:   fmt.Sprintf("three-modes-token-seat-%d", time.Now().UnixNano()),
 		EventType: "seat_issue", OrgID: orgID,
 		Payload: map[string]any{

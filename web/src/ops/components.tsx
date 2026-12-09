@@ -43,7 +43,19 @@ type IconName =
   | 'activity'
   | 'spark'
   | 'clock'
-  | 'server';
+  | 'server'
+  | 'calendar'
+  | 'orbit'
+  | 'code'
+  | 'link'
+  | 'shield'
+  | 'timer'
+  | 'binary'
+  | 'arrowUpRight'
+  | 'arrowDownRight'
+  | 'diamond'
+  | 'circle'
+  | 'waves';
 
 const iconPaths: Record<IconName, ReactNode> = {
   overview: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
@@ -74,7 +86,19 @@ const iconPaths: Record<IconName, ReactNode> = {
   activity: <path d="M3 12h4l2-6 4 12 2-6h6" />,
   spark: <><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" /><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" /></>,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-  server: <><rect x="3" y="4" width="18" height="6" rx="1" /><rect x="3" y="14" width="18" height="6" rx="1" /><path d="M7 7h.01M7 17h.01" /></>
+  server: <><rect x="3" y="4" width="18" height="6" rx="1" /><rect x="3" y="14" width="18" height="6" rx="1" /><path d="M7 7h.01M7 17h.01" /></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></>,
+  orbit: <><circle cx="12" cy="12" r="2.5" /><ellipse cx="12" cy="12" rx="8.5" ry="4.5" transform="rotate(-35 12 12)" /><ellipse cx="12" cy="12" rx="8.5" ry="4.5" transform="rotate(35 12 12)" /></>,
+  code: <><path d="m8 8-5 4 5 4M16 8l5 4-5 4" /><path d="m14 5-4 14" /></>,
+  link: <><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1" /></>,
+  shield: <><path d="M12 3 5 6v5c0 4.8 2.9 8 7 10 4.1-2 7-5.2 7-10V6l-7-3Z" /><path d="m9 12 2 2 4-5" /></>,
+  timer: <><line x1="10" y1="2" x2="14" y2="2" /><circle cx="12" cy="14" r="8" /><path d="M12 14V9" /></>,
+  binary: <><path d="M6 4h3v7H6zM6 15h3v5H6z" /><path d="M15 4h3v11h-3z" /><path d="M15 19h3" /><path d="M6 19h3" /></>,
+  arrowUpRight: <path d="M7 17 17 7M8 7h9v9" />,
+  arrowDownRight: <path d="M7 7l10 10M17 8v9H8" />,
+  diamond: <><rect x="7.5" y="7.5" width="9" height="9" rx="1" transform="rotate(45 12 12)" /></>,
+  circle: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2" /></>,
+  waves: <path d="M2 8c2.5-3 5-3 7.5 0s5 3 7.5 0M2 15c2.5-3 5-3 7.5 0s5 3 7.5 0" />
 };
 
 export function Icon({ name, size = 16, className = '' }: { name: IconName; size?: number; className?: string }) {
@@ -176,7 +200,7 @@ export function Button({ tone = 'secondary', compact, className = '', children, 
   return (
     <button
       {...props}
-      className={`ops-button ops-button-${tone}${compact ? ' ops-button-compact' : ''} ${className}`}
+      className={`gw-button${tone === 'primary' ? ' gw-button-primary' : tone === 'ghost' ? ' gw-button-ghost' : ''}${compact ? ' gw-button-small' : ''} ops-button ops-button-${tone}${compact ? ' ops-button-compact' : ''} ${className}`.replace('  ', ' ')}
     >
       {children}
     </button>
@@ -184,7 +208,7 @@ export function Button({ tone = 'secondary', compact, className = '', children, 
 }
 
 export function IconButton({ label, children, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return <button {...props} className={`ops-icon-button ${className}`} aria-label={label} title={label}>{children}</button>;
+  return <button {...props} className={`gw-icon-button ops-icon-button ${className}`} aria-label={label} title={label}>{children}</button>;
 }
 
 export function StatusTag({ status, label }: { status: string; label?: string }) {
@@ -196,22 +220,15 @@ export function StatusTag({ status, label }: { status: string; label?: string })
       : ['warning', 'medium', 'draft', 'pending', 'partial_success', 'processing'].includes(normalized)
         ? 'warning'
         : 'neutral';
-  return <span className={`ops-status ops-status-${tone}`}><i />{label ?? status}</span>;
+  return <span className={`gw-status-badge${tone === 'warning' ? ' is-warning' : tone === 'danger' ? ' is-danger' : tone === 'neutral' ? ' is-muted' : ''} ops-status ops-status-${tone}`}>{label ?? status}</span>;
 }
 
 export function Switch({ checked, disabled, label, onChange }: { checked: boolean; disabled?: boolean; label: string; onChange: (checked: boolean) => void }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className={`ops-switch${checked ? ' ops-switch-on' : ''}`}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-    >
+    <label className="gw-switch">
+      <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={event => onChange(event.target.checked)} />
       <span />
-    </button>
+    </label>
   );
 }
 
@@ -231,16 +248,45 @@ export function Panel({ title, description, actions, children, className = '' }:
   className?: string;
 }) {
   return (
-    <section className={`ops-panel ${className}`}>
+    <section className={`gw-panel ops-panel ${className}`}>
       {(title || actions) && (
-        <header className="ops-panel-head">
-          <div>{title && <h2>{title}</h2>}{description && <p>{description}</p>}</div>
+        <header className="gw-panel-head ops-panel-head">
+          <div>
+            {title && <div className="gw-panel-title">{title}</div>}
+            {description && <div className="gw-panel-subtitle">{description}</div>}
+          </div>
           {actions && <div className="ops-panel-actions">{actions}</div>}
         </header>
       )}
       {children}
     </section>
   );
+}
+
+export interface MiniStatItem {
+  icon: IconName;
+  value: ReactNode;
+  label: string;
+}
+
+export function MiniStats({ items }: { items: MiniStatItem[] }) {
+  return (
+    <div className={`gw-mini-stats${items.length === 3 ? ' is-three' : ''}`}>
+      {items.map(item => (
+        <div className="gw-mini-stat" key={item.label}>
+          <div className="gw-mini-icon"><Icon name={item.icon} size={15} /></div>
+          <div>
+            <div className="gw-mini-value">{item.value}</div>
+            <div className="gw-mini-label">{item.label}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DataPanel({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <section className={`gw-data-panel ${className}`.trim()}>{children}</section>;
 }
 
 export function LoadingRows({ columns = 6, rows = 6 }: { columns?: number; rows?: number }) {
@@ -286,19 +332,16 @@ export function MetricCard({ label, value, detail, change, icon = 'activity', se
 }) {
   const positive = change >= 0;
   return (
-    <article className="ops-metric">
-      <header><span>{label}</span><Icon name={icon} size={15} /></header>
-      <div className="ops-metric-value-row">
-        <strong className="tabular">{value}</strong>
-        <span className={`ops-delta ${positive ? 'positive' : 'negative'}`}>
-          <Icon name={positive ? 'arrowUp' : 'arrowDown'} size={12} />
+    <article className="gw-metric ops-metric" title={detail} style={{ ['--gw-metric-wash' as string]: 'var(--gw-mint)' }}>
+      <div className="gw-metric-label"><Icon name={icon} size={14} /> {label}</div>
+      <div className="gw-metric-value">{value}</div>
+      <div className="gw-metric-foot">
+        <span className={`gw-delta${positive ? '' : ' is-down'}`}>
+          <Icon name={positive ? 'arrowUpRight' : 'arrowDownRight'} size={10} />
           {Math.abs(change * 100).toFixed(1)}%
         </span>
-      </div>
-      <footer>
-        <span>{detail}</span>
         <Sparkline values={series} />
-      </footer>
+      </div>
     </article>
   );
 }
@@ -315,7 +358,7 @@ export const Sparkline = memo(function Sparkline({ values }: { values: number[] 
       return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
     }).join(' ');
   }, [values]);
-  return <svg className="ops-sparkline" viewBox="0 0 74 28" aria-hidden="true"><path d={path} /></svg>;
+  return <svg className="gw-spark ops-sparkline" viewBox="0 0 74 28" aria-hidden="true"><path d={path} /></svg>;
 });
 
 export function TrendChart({ data, range }: { data: { bucket: string; requests: number; errors: number }[]; range: string }) {
@@ -340,7 +383,7 @@ export function TrendChart({ data, range }: { data: { bucket: string; requests: 
   };
   if (!data.length) return <EmptyState title="当前范围暂无调用数据" description="切换时间范围或等待新的模型请求。" />;
   return (
-    <div className="ops-chart" ref={container}>
+    <div className="gw-chart ops-chart" ref={container}>
       <svg viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label={`${range} 请求量与错误趋势`}>
         {Array.from({ length: tickCount + 1 }).map((_, index) => {
           const value = Math.round((max / tickCount) * (tickCount - index));
@@ -348,8 +391,8 @@ export function TrendChart({ data, range }: { data: { bucket: string; requests: 
           return <g key={index}><line className="chart-grid" x1={chart.left} x2={chart.width - chart.right} y1={y} y2={y} /><text className="chart-axis tabular" x={chart.left - 10} y={y + 4} textAnchor="end">{compact(value)}</text></g>;
         })}
         {xTickIndexes.map(index => <text className="chart-axis" key={index} x={scaleX(index)} y={chart.height - 10} textAnchor={index === 0 ? 'start' : index === data.length - 1 ? 'end' : 'middle'}>{shortTime(data[index].bucket, range)}</text>)}
-        <path className="chart-line chart-line-warning" d={errorPath} vectorEffect="non-scaling-stroke" />
-        <path className="chart-line chart-line-primary" d={requestPath} vectorEffect="non-scaling-stroke" />
+        <path className="gw-second-line chart-line chart-line-warning" d={errorPath} vectorEffect="non-scaling-stroke" />
+        <path className="gw-main-line chart-line chart-line-primary" d={requestPath} vectorEffect="non-scaling-stroke" />
         {data.map((item, index) => <circle className="chart-point" key={item.bucket} cx={scaleX(index)} cy={scaleY(item.requests)} r={active === index ? 4 : 2.3} />)}
         {active !== null && <line className="chart-guide" x1={scaleX(active)} x2={scaleX(active)} y1={chart.top} y2={chart.top + innerHeight} />}
         <rect x={chart.left} y={chart.top} width={innerWidth} height={innerHeight} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setActive(null)} />
@@ -371,17 +414,17 @@ export function ChartLegend({ items }: { items: { label: string; tone: string }[
 
 export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (value: T) => void; options: { value: T; label: string }[] }) {
   return (
-    <div className="ops-segmented" role="group">
-      {options.map(option => <button type="button" key={option.value} className={value === option.value ? 'active' : ''} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>)}
+    <div className="gw-segment ops-segmented" role="group">
+      {options.map(option => <button type="button" key={option.value} className={value === option.value ? 'is-active active' : ''} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>)}
     </div>
   );
 }
 
 export function Select({ value, onChange, children, label }: { value: string; onChange: (value: string) => void; children: ReactNode; label: string }) {
   return (
-    <label className="ops-select">
+    <label className="gw-field ops-select">
       <span className="sr-only">{label}</span>
-      <select value={value} onChange={event => onChange(event.target.value)} aria-label={label}>{children}</select>
+      <select className="gw-select" value={value} onChange={event => onChange(event.target.value)} aria-label={label}>{children}</select>
       <Icon name="chevronDown" size={13} />
     </label>
   );
@@ -389,9 +432,9 @@ export function Select({ value, onChange, children, label }: { value: string; on
 
 export function SearchInput({ value, onChange, placeholder = '搜索', className = '' }: { value: string; onChange: (value: string) => void; placeholder?: string; className?: string }) {
   return (
-    <label className={`ops-search-input ${className}`}>
+    <label className={`gw-field gw-field-search ops-search-input ${className}`}>
       <Icon name="search" size={14} />
-      <input value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} />
+      <input className="gw-input" value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} />
       {value && <button type="button" aria-label="清空搜索" onClick={() => onChange('')}><Icon name="close" size={12} /></button>}
     </label>
   );
@@ -431,7 +474,7 @@ export function Modal({ open, title, description, children, footer, onClose, wid
   if (!open) return null;
   return (
     <div className="ops-overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className={`ops-modal ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby="ops-modal-title" tabIndex={-1} ref={panel} style={{ width }}>
+      <div className={`gw-dialog ops-modal ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby="ops-modal-title" tabIndex={-1} ref={panel} style={{ width }}>
         <header><div><h2 id="ops-modal-title">{title}</h2>{description && <p>{description}</p>}</div><IconButton label="关闭" onClick={onClose}><Icon name="close" size={15} /></IconButton></header>
         {children && <div className="ops-modal-body">{children}</div>}
         {footer && <footer>{footer}</footer>}
@@ -449,10 +492,10 @@ export function Drawer({ open, title, subtitle, children, onClose, className = '
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="ops-overlay ops-overlay-drawer" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside className={`ops-drawer ${className}`} role="dialog" aria-modal="true" aria-label={title}>
-        <header><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><IconButton label="关闭" onClick={onClose}><Icon name="close" size={15} /></IconButton></header>
-        <div className="ops-drawer-body">{children}</div>
+    <div className="gw-modal-backdrop ops-overlay ops-overlay-drawer" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <aside className={`gw-drawer ops-drawer ${className}`} role="dialog" aria-modal="true" aria-label={title}>
+        <header className="gw-drawer-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><IconButton label="关闭" onClick={onClose}><Icon name="close" size={15} /></IconButton></header>
+        <div className="gw-drawer-body ops-drawer-body">{children}</div>
       </aside>
     </div>
   );
@@ -483,17 +526,59 @@ export function ConfirmDialog({ open, title, description, confirmLabel = '确认
   );
 }
 
-export function PageHeader({ title, description, meta, actions }: { title: string; description: string; meta?: ReactNode; actions?: ReactNode }) {
+const pageEyebrows: Record<string, string> = {
+  运营概览: 'Live operations',
+  客户管理: 'Customer portfolio',
+  用户管理: 'Identity directory',
+  模型管理: 'Model infrastructure',
+  活动管理: 'Pricing calendar',
+  'Coding Plan': 'Coding subscriptions',
+  'Token Plan': 'Token subscriptions',
+  系统用户管理: 'Access governance',
+  设计日志: 'Change history',
+  财务与对账: 'Reconciliation'
+};
+
+export function PageHeader({
+  title,
+  description,
+  meta,
+  actions,
+  eyebrow
+}: {
+  title: string;
+  description: string;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  eyebrow?: string;
+}) {
   return (
-    <header className="ops-page-head">
-      <div><div className="ops-page-title-line"><h1>{title}</h1>{meta}</div><p>{description}</p></div>
-      {actions && <div className="ops-page-actions">{actions}</div>}
+    <header className="gw-page-head ops-page-head">
+      <div>
+        <div className="gw-eyebrow"><span className="gw-live-dot" />{eyebrow ?? pageEyebrows[title] ?? 'Operations'}</div>
+        <div className="gw-page-title-line">
+          <h1>{title}</h1>
+          {meta && <div className="gw-page-meta">{meta}</div>}
+        </div>
+        <p>{description}</p>
+      </div>
+      {actions && <div className="gw-page-actions ops-page-actions">{actions}</div>}
     </header>
   );
 }
 
 export function TableShell({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
-  return <div className="ops-table-shell"><div className="ops-table-scroll">{children}</div>{footer && <footer className="ops-table-footer">{footer}</footer>}</div>;
+  return (
+    <div className="gw-table-wrap ops-table-shell">
+      {children}
+      {footer && (
+        <footer className="gw-table-foot ops-table-footer">
+          <div className="gw-table-foot-copy">{footer}</div>
+          <span className="gw-page-size-note">每页 10 条</span>
+        </footer>
+      )}
+    </div>
+  );
 }
 
 export function exportCSV(filename: string, headers: string[], rows: (string | number)[][]) {

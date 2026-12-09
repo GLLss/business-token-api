@@ -702,8 +702,8 @@ func (s *DBStore) ReconciliationDifferences(ctx context.Context, runID int64) ([
 	return result, rows.Err()
 }
 
-func (s *DBStore) ApplyContractEvent(ctx context.Context, event ContractEvent) error {
-	return applyContractEventDB(ctx, s, event)
+func (s *DBStore) ApplyEntitlementEvent(ctx context.Context, event EntitlementEvent) error {
+	return applyEntitlementEventDB(ctx, s, event)
 }
 
 func (s *DBStore) ExpireReservations(ctx context.Context, limit int) (int64, error) {

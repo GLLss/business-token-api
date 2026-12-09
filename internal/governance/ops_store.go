@@ -86,8 +86,7 @@ type OpsOrganization struct {
 	RiskLevel             string    `json:"risk_level"`
 	HealthScore           int       `json:"health_score"`
 	MemberCount           int64     `json:"member_count"`
-	ContractNo            string    `json:"contract_no"`
-	BillingMode           string    `json:"billing_mode"`
+	PlanInfo              string    `json:"plan_info"`
 	RemainingMicroCredits int64     `json:"remaining_micro_credits"`
 	AccessRegion          string    `json:"access_region"`
 	AdminEmail            string    `json:"admin_email"`
@@ -343,7 +342,11 @@ func (s *Store) OpsOrganizations(ctx context.Context) ([]OpsOrganization, error)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT o.id,o.code,o.name,o.status,o.risk_level,o.health_score,
 		       COUNT(DISTINCT m.user_id),
-		       COALESCE(c.contract_no,''),COALESCE(c.billing_mode,''),
+		       COALESCE((SELECT 'Coding Plan · '||cs.tier FROM org_coding_plan_subscriptions cs
+		                 WHERE cs.org_id=o.id AND cs.status='active' ORDER BY cs.id DESC LIMIT 1),
+		                (SELECT 'Token Plan · '||ts.tier FROM org_token_plan_subscriptions ts
+		                 WHERE ts.org_id=o.id AND ts.status='active' ORDER BY ts.id DESC LIMIT 1),
+		                ''),
 		       COALESCE((SELECT SUM(qa.remaining_micro_credits) FROM quota_accounts qa
 		                 WHERE qa.org_id=o.id AND qa.owner_type='org' AND qa.status='active'),0),
 		       COALESCE((SELECT a.access_region FROM org_access_rules a
@@ -356,9 +359,7 @@ func (s *Store) OpsOrganizations(ctx context.Context) ([]OpsOrganization, error)
 		       o.created_at,o.updated_at
 		FROM organizations o
 		LEFT JOIN org_users m ON m.org_id=o.id
-		LEFT JOIN contracts c ON c.org_id=o.id AND c.status='active'
-			AND c.effective_at<=now() AND (c.expires_at IS NULL OR c.expires_at>now())
-		GROUP BY o.id,c.contract_no,c.billing_mode
+		GROUP BY o.id
 		ORDER BY o.id`)
 	if err != nil {
 		return nil, err
@@ -369,7 +370,7 @@ func (s *Store) OpsOrganizations(ctx context.Context) ([]OpsOrganization, error)
 		item := OpsOrganization{}
 		var ipWhitelist string
 		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Status, &item.RiskLevel,
-			&item.HealthScore, &item.MemberCount, &item.ContractNo, &item.BillingMode,
+			&item.HealthScore, &item.MemberCount, &item.PlanInfo,
 			&item.RemainingMicroCredits, &item.AccessRegion, &item.AdminEmail, &item.AdminName,
 			&ipWhitelist, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err

@@ -264,8 +264,8 @@ func (s *Service) prepare(ctx context.Context, apiKey, clientIP string, request 
 	if !modelAllowed(gatewayCtx.APIKey.AllowedModels, request.Model) {
 		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusForbidden, "MODEL_NOT_ALLOWED", "model is not allowed for this API key", requestID, traceID)
 	}
-	if gatewayCtx.Contract != nil && len(gatewayCtx.Contract.PlanModels) > 0 && !modelAllowed(gatewayCtx.Contract.PlanModels, request.Model) {
-		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusForbidden, "MODEL_NOT_ALLOWED", "model is not allowed for the signed plan", requestID, traceID)
+	if gatewayCtx.Subscription != nil && len(gatewayCtx.Subscription.PlanModels) > 0 && !modelAllowed(gatewayCtx.Subscription.PlanModels, request.Model) {
+		return gatewayCtx, model, RouteDecision{}, ratelimit.GatewayLimits{}, nil, gatewayResult(http.StatusForbidden, "MODEL_NOT_ALLOWED", "model is not allowed for the subscribed plan", requestID, traceID)
 	}
 	decision, err := s.store.Route(ctx, gatewayCtx, model, clientRegion(clientIP), protocol)
 	if errors.Is(err, ErrModelProtocolUnsupported) {
@@ -694,10 +694,11 @@ func (s *Service) calculate(ctx context.Context, gatewayCtx identity.GatewayCont
 	}
 }
 
-// billingUnit selects the ledger unit for a request: API pay-as-you-go keys
-// spend CNY from cash balances, Coding/Token plan keys spend credits.
+// billingUnit selects the ledger unit for a request: standard keys spend CNY
+// from synced cash balances, Coding/Token plan keys spend credits from their
+// synced subscription entitlements.
 func billingUnit(gateway identity.GatewayContext) string {
-	if gateway.Contract != nil && gateway.Contract.BillingMode == "api" {
+	if gateway.APIKey.KeyType == "standard" {
 		return quota.UnitCNY
 	}
 	return quota.UnitCredit
@@ -887,13 +888,16 @@ func orgIDValue(gateway identity.GatewayContext) int64 {
 }
 
 func billingMode(gateway identity.GatewayContext) string {
-	if gateway.Contract == nil {
+	if gateway.Subscription != nil {
+		if gateway.Subscription.PlanCode != "" {
+			return gateway.Subscription.PlanCode
+		}
+		return gateway.Subscription.Type
+	}
+	if gateway.APIKey.OrgID == nil {
 		return "personal"
 	}
-	if gateway.Contract.PlanCode != "" {
-		return gateway.Contract.PlanCode
-	}
-	return gateway.Contract.BillingMode
+	return gateway.APIKey.KeyType
 }
 
 func seatPointer(seat *identity.Seat) *int64 {

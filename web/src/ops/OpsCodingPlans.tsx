@@ -2,13 +2,16 @@ import { useMemo, useRef, useState } from 'react';
 import { request } from '../lib/api';
 import {
   Button,
+  DataPanel,
   EmptyState,
   ErrorState,
   Icon,
   LoadingRows,
+  MiniStats,
   PageHeader,
   Panel,
   SearchInput,
+  Select,
   StatusTag,
   TableShell,
   formatCredits,
@@ -82,7 +85,7 @@ interface PlanVersion {
   rate_limit_tpm: number;
   concurrency_limit: number;
   models: string[];
-  seat_templates: PlanVersionSeatTemplate[];
+  seat_templates?: PlanVersionSeatTemplate[];
   status: string;
   created_by_name: string;
   approved_by_name: string;
@@ -126,7 +129,7 @@ const statusLabels: Record<string, string> = {
 };
 
 const versionToForm = (version: PlanVersion): CodingPlanForm => {
-  const seat = version.seat_templates.find(item => item.seat_type === 'coding_plan');
+  const seat = version.seat_templates?.find(item => item.seat_type === 'coding_plan');
   return {
     tier: version.tier,
     period_type: version.period_type,
@@ -167,7 +170,7 @@ const selectOptions = (labels: Record<string, string>) =>
 
 
 function seatSummary(version?: PlanVersion): string {
-  const seat = version?.seat_templates.find(item => item.seat_type === 'coding_plan');
+  const seat = version?.seat_templates?.find(item => item.seat_type === 'coding_plan');
   if (!seat) return '—';
   const values = [
     seat.five_hour_credits > 0 ? `5h ${formatCredits(seat.five_hour_credits)} Credits` : '',
@@ -192,6 +195,7 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
   const notify = useToast();
 
   const [tab, setTab] = useState<PlanTab>('plans');
+  const [planSearch, setPlanSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [editingPlan, setEditingPlan] = useState<PlanShell | null>(null);
   const [editingVersion, setEditingVersion] = useState<PlanVersion | null>(null);
@@ -240,6 +244,12 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
     version: activeVersionByPlanID.get(plan.id) ??
       codingVersions.find(item => item.plan_id === plan.id && item.version_no === plan.current_version_no)
   })), [codingPlans, codingVersions, activeVersionByPlanID]);
+  const filteredPlanRows = useMemo(() => {
+    const query = planSearch.trim().toLowerCase();
+    if (!query) return planRows;
+    return planRows.filter(item => [item.code, item.name, item.description]
+      .some(value => value.toLowerCase().includes(query)));
+  }, [planRows, planSearch]);
 
   const openCreate = () => {
     setEditingPlan(null);
@@ -252,6 +262,17 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
       codingVersions.find(item => item.plan_id === plan.id && item.version_no === plan.current_version_no);
     if (!version) {
       notify({ tone: 'neutral', title: '暂不可编辑', message: '未找到该套餐的当前版本。' });
+      return;
+    }
+    setEditingPlan(plan);
+    setEditingVersion(version);
+    setEditorOpen(true);
+  };
+
+  const openEditFromVersion = (version: PlanVersion) => {
+    const plan = codingPlans.find(item => item.id === version.plan_id);
+    if (!plan) {
+      notify({ tone: 'neutral', title: '暂不可编辑', message: '未找到该版本所属的套餐。' });
       return;
     }
     setEditingPlan(plan);
@@ -287,7 +308,7 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
 
     setBusy(true);
     try {
-      const seat = editingVersion?.seat_templates.find(item => item.seat_type === 'coding_plan');
+      const seat = editingVersion?.seat_templates?.find(item => item.seat_type === 'coding_plan');
       const payload = {
         billing_mode: 'coding_plan',
         tier: form.tier,
@@ -364,18 +385,18 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
   };
 
   const planColumns: any[] = [
-    { title: '编码', dataIndex: 'code', width: 140, render: (value: string) => <span className="plan-code">{value}</span> },
-    { title: '名称', dataIndex: 'name', width: 210, render: (value: string, row: PlanRow) => (
+    { title: '编码', dataIndex: 'code', width: 130, render: (value: string) => <span className="plan-code">{value}</span> },
+    { title: '名称', dataIndex: 'name', width: 175, render: (value: string, row: PlanRow) => (
         <div className="plan-name-cell"><strong>{value}</strong><span>{row.description || '—'}</span></div>
       ) },
-    { title: '级别 / 周期', width: 130, render: (_: unknown, row: PlanRow) => row.version ? `${tierLabels[row.version.tier] ?? row.version.tier} · ${periodLabels[row.version.period_type] ?? row.version.period_type}` : '—' },
+    { title: '级别 / 周期', width: 120, render: (_: unknown, row: PlanRow) => row.version ? `${tierLabels[row.version.tier] ?? row.version.tier} · ${periodLabels[row.version.period_type] ?? row.version.period_type}` : '—' },
     { title: '席位权益', width: 210, render: (_: unknown, row: PlanRow) => seatSummary(row.version) },
     { title: '限流', width: 220, render: (_: unknown, row: PlanRow) => rateSummary(row.version) },
-    { title: '当前版本', dataIndex: 'current_version_no', width: 90, render: (value: number) => <span className="plan-version">v{value}</span> },
-    { title: '状态', dataIndex: 'status', width: 90, render: (value: string) => (
+    { title: '当前版本', dataIndex: 'current_version_no', width: 80, render: (value: number) => <span className="plan-version">v{value}</span> },
+    { title: '状态', dataIndex: 'status', width: 80, render: (value: string) => (
         <StatusTag status={value === 'active' ? 'success' : 'danger'} label={value === 'active' ? '启用' : '停用'} />
       ) },
-    { title: '操作', dataIndex: 'actions', width: 140, fixed: 'right', align: 'right', render: (_: unknown, row: PlanRow) => (
+    { title: '操作', dataIndex: 'actions', width: 120, fixed: 'right', align: 'right', render: (_: unknown, row: PlanRow) => (
         <Space>
           <SemiButton size="small" className="plan-row-action" disabled={!canEdit || !row.version} onClick={() => openEdit(row)}>编辑</SemiButton>
           <SemiButton size="small" className="plan-row-action plan-row-action-danger" disabled={!canDisable || row.status !== 'active'} onClick={() => setPendingDisable(row)}>停用</SemiButton>
@@ -394,70 +415,89 @@ export default function OpsCodingPlansPage({ token, role }: { token: string; rol
     { title: '变更原因', dataIndex: 'reason', width: 260, ellipsis: true, render: (value?: string) => value || '—' },
     { title: '状态', dataIndex: 'status', width: 110, render: (value: string) => (
         <StatusTag status={value === 'active' ? 'success' : value === 'retired' ? 'neutral' : 'warning'} label={statusLabels[value] ?? value} />
+      ) },
+    { title: '操作', dataIndex: 'version_actions', width: 170, fixed: 'right', align: 'right', render: (_: unknown, row: PlanVersion) => (
+        <SemiButton size="small" className="plan-row-action" disabled={!canEdit} onClick={() => openEditFromVersion(row)}>编辑生成新版本</SemiButton>
       ) }
   ];
 
   const tableLoading = (plans.loading && !plans.data) || (versions.loading && !versions.data);
+  const activePlanCount = codingPlans.filter(item => item.status === 'active').length;
+  const fairUsePlanCount = codingPlans.filter(plan => {
+    const version = activeVersionByPlanID.get(plan.id);
+    const seat = version?.seat_templates?.find(item => item.seat_type === 'coding_plan');
+    return Boolean(seat && (seat.five_hour_credits > 0 || seat.weekly_credits > 0 || seat.monthly_credits > 0));
+  }).length;
 
   return (
-    <div className="ops-page coding-plan-page">
+    <div className="gw-page ops-page coding-plan-page">
       <PageHeader
         title="Coding Plan"
-        description="管理编码订阅套餐、三窗口公平使用额度与版本记录。"
-        meta={<span className="ops-count-badge">{codingPlans.length} 个套餐</span>}
+        description="配置编码套餐的席位权益、周期额度与调用限流。"
+        actions={<>
+          <Button compact onClick={() => { void plans.reload(); void versions.reload(); }}><Icon name="refresh" size={14} />刷新</Button>
+          <Button compact tone="primary" disabled={!canEdit} onClick={openCreate}><Icon name="plus" size={14} />新增套餐</Button>
+        </>}
       />
-      <div className="ops-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'plans'} className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}>套餐列表 <span>{codingPlans.length}</span></button>
-        <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>版本记录 <span>{codingVersions.length}</span></button>
-      </div>
-
-      {tab === 'plans' && (
-        <Card className="plan-console-card" bodyStyle={{ padding: 0 }}>
-          <div className="plan-console-actions">
-            <Space>
-              <SemiButton icon={<Icon name="refresh" size={14} />} className="plan-secondary-action" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
-              <SemiButton icon={<IconPlus />} theme="solid" className="plan-primary-action" disabled={!canEdit} onClick={openCreate}>新增套餐</SemiButton>
-            </Space>
-          </div>
-          {plans.error ? <div className="plan-console-error"><ErrorState message={plans.error} onRetry={plans.reload} /></div> :
+      <MiniStats items={[
+        { icon: 'organizations', value: codingPlans.length, label: '套餐数量' },
+        { icon: 'check', value: activePlanCount, label: '当前在售' },
+        { icon: 'timer', value: fairUsePlanCount, label: '三窗口公平使用' },
+        { icon: 'binary', value: codingVersions.length, label: '版本记录' }
+      ]} />
+      <DataPanel>
+        <div className="ops-tabs" role="tablist" aria-label="套餐列表与版本记录">
+          <button type="button" role="tab" aria-selected={tab === 'plans'} className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}>套餐列表</button>
+          <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>版本记录</button>
+        </div>
+        <div className="gw-toolbar">
+          <SearchInput
+            value={tab === 'plans' ? planSearch : historySearch}
+            onChange={tab === 'plans' ? setPlanSearch : setHistorySearch}
+            placeholder={tab === 'plans' ? '搜索编码或名称' : '搜索套餐编码'}
+          />
+          <div className="gw-toolbar-spacer" />
+          <span className="gw-toolbar-meta">
+            {tab === 'plans' ? `${filteredPlanRows.length} 个套餐 · ${activePlanCount} 个在售` : `${filteredVersions.length} 条版本记录`}
+          </span>
+        </div>
+        {tab === 'plans' ? (
+          plans.error ? <div className="plan-console-error"><ErrorState message={plans.error} onRetry={plans.reload} /></div> :
             versions.error ? <div className="plan-console-error"><ErrorState message={versions.error} onRetry={versions.reload} /></div> :
               tableLoading ? <LoadingRows columns={8} /> : (
+                <>
+                  <Table
+                    className="plan-console-table"
+                    columns={planColumns}
+                    dataSource={filteredPlanRows}
+                    rowKey="id"
+                    loading={tableLoading}
+                    pagination={false}
+                    scroll={{ x: 1135 }}
+                    empty={<EmptyState title={planSearch ? '没有匹配的 Coding Plan' : '暂无 Coding Plan'} description={planSearch ? '调整套餐搜索条件。' : '点击右上角新增套餐，创建后立即生效。'} />}
+                  />
+                  <div className="gw-table-foot"><span>显示 {filteredPlanRows.length} / {codingPlans.length} 个套餐</span><span className="gw-page-size-note">每页 10 条</span><span>权益与版本变更全部写入审计</span></div>
+                </>
+              )
+        ) : (
+          versions.error ? <div className="plan-console-error"><ErrorState message={versions.error} onRetry={versions.reload} /></div> :
+            tableLoading ? <LoadingRows columns={9} /> : (
+              <>
                 <Table
                   className="plan-console-table"
-                  columns={planColumns}
-                  dataSource={planRows}
+                  columns={historyColumns}
+                  dataSource={filteredVersions}
                   rowKey="id"
                   loading={tableLoading}
                   pagination={false}
-                  scroll={{ x: 1230 }}
-                  empty={<EmptyState title="暂无 Coding Plan" description="点击右上角新增套餐，创建后立即生效。" />}
+                  scroll={{ x: 1520 }}
+                  empty={<EmptyState title="没有匹配的版本记录" description="修改搜索词，或保存一次套餐编辑生成新版本。" />}
                 />
-              )}
-        </Card>
-      )}
-
-      {tab === 'history' && (
-        <Card className="plan-console-card" bodyStyle={{ padding: 0 }}>
-          <div className="plan-console-actions plan-console-actions-history">
-            <SearchInput value={historySearch} onChange={setHistorySearch} placeholder="搜索套餐编码" />
-            <SemiButton icon={<Icon name="refresh" size={14} />} className="plan-secondary-action" onClick={() => { void plans.reload(); void versions.reload(); }}>刷新</SemiButton>
-          </div>
-          {versions.error ? <div className="plan-console-error"><ErrorState message={versions.error} onRetry={versions.reload} /></div> :
-            tableLoading ? <LoadingRows columns={9} /> : (
-              <Table
-                className="plan-console-table"
-                columns={historyColumns}
-                dataSource={filteredVersions}
-                rowKey="id"
-                loading={tableLoading}
-                pagination={false}
-                scroll={{ x: 1520 }}
-                empty={<EmptyState title="没有匹配的版本记录" description="修改搜索词，或保存一次套餐编辑生成新版本。" />}
-              />
-            )}
-          <div className="plan-console-footer">显示 {filteredVersions.length} / {codingVersions.length} 条版本记录</div>
-        </Card>
-      )}
+                <div className="gw-table-foot"><span>显示 {filteredVersions.length} / {codingVersions.length} 条版本记录</span><span className="gw-page-size-note">每页 10 条</span><span>历史版本不可修改</span></div>
+              </>
+            )
+        )}
+      </DataPanel>
 
       <SideSheet
         className="coding-plan-sheet"

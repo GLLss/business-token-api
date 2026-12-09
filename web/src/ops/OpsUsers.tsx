@@ -5,14 +5,14 @@ import {
   Button,
   Checkbox,
   ConfirmDialog,
+  DataPanel,
   Drawer,
   EmptyState,
   ErrorState,
   Icon,
-  IconButton,
   LoadingRows,
+  MiniStats,
   PageHeader,
-  Panel,
   SearchInput,
   Select,
   StatusTag,
@@ -46,6 +46,10 @@ export default function OpsUsersPage({ token }: { token: string }) {
   const activeUsers = externalUsers;
   const isSelectable = (_user: OpsUser) => true;
   const [roleUser, setRoleUser] = useState<OpsUser | null>(null);
+  const userItems = activeUsers.data?.items ?? [];
+  const activeUserCount = userItems.filter(item => item.status === 'active').length;
+  const organizationCount = new Set(userItems.map(item => item.organization).filter(Boolean)).size;
+  const suspendedUserCount = userItems.filter(item => item.status === 'suspended').length;
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -111,20 +115,26 @@ export default function OpsUsersPage({ token }: { token: string }) {
   };
 
   return (
-    <div className="ops-page">
+    <div className="gw-page ops-page">
       <PageHeader
         title="用户管理"
-        description="客户组织下的外部用户账号，支持按客户筛选与批量启停。"
-        meta={<span className="ops-count-badge tabular">{activeUsers.data?.items.length ?? 0} 个外部账号</span>}
+        description="查看客户组织下的用户身份、活跃情况、联系方式与访问权限。"
         actions={<>
           <Button compact onClick={exportUsers}><Icon name="download" size={14} />导出</Button>
           <Button compact onClick={() => { void activeUsers.reload(); notify({ tone: 'neutral', title: '用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 
-      <Panel className="ops-work-panel">
-        <div className="ops-table-toolbar">
-          <div className="ops-toolbar-left">
+      <MiniStats items={[
+        { icon: 'users', value: userItems.length, label: '外部用户总数' },
+        { icon: 'activity', value: activeUserCount, label: '正常活跃账号' },
+        { icon: 'organizations', value: organizationCount, label: '覆盖客户组织' },
+        { icon: 'lock', value: suspendedUserCount, label: '已停用账号' }
+      ]} />
+
+      <DataPanel>
+        <div className="gw-toolbar">
+          <div className="gw-toolbar-left">
             <SearchInput value={search} onChange={setSearch} placeholder="搜索姓名、邮箱或组织" />
             <Select value={role} onChange={setRole} label="角色筛选">
               <option value="">全部角色</option>
@@ -136,7 +146,8 @@ export default function OpsUsersPage({ token }: { token: string }) {
               <option value="suspended">已停用</option>
             </Select>
           </div>
-          <div className="ops-toolbar-right"><span>{filtered.length} 个结果</span><IconButton label="更多筛选"><Icon name="filter" size={15} /></IconButton></div>
+          <div className="gw-toolbar-spacer" />
+          <span className="gw-toolbar-meta">共 {filtered.length} 个用户</span>
         </div>
 
         {selected.size > 0 && (
@@ -152,7 +163,7 @@ export default function OpsUsersPage({ token }: { token: string }) {
 
         {activeUsers.loading && !activeUsers.data ? <LoadingRows columns={8} /> : activeUsers.error ? <ErrorState message={activeUsers.error} onRetry={activeUsers.reload} /> : filtered.length === 0 ? <EmptyState title="没有匹配的用户" description="修改搜索词、角色或状态筛选。" /> : (
           <TableShell footer={<><span>显示 {filtered.length} / {activeUsers.data?.items.length ?? 0} 个外部账号</span><span>系统账号请在“治理 / 系统用户”中管理</span></>}>
-            <table className="ops-table">
+            <table className="gw-table ops-table">
               <thead><tr>
                 <th className="checkbox-col"><Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onChange={toggleAll} label="选择全部用户" /></th>
                 <th><button type="button" className="ops-sort-head" onClick={() => toggleSort('display_name')}>用户{sortKey === 'display_name' && <Icon name={sortDirection === 'asc' ? 'arrowUp' : 'arrowDown'} size={11} />}</button></th>
@@ -166,19 +177,19 @@ export default function OpsUsersPage({ token }: { token: string }) {
               <tbody>{filtered.map(item => (
                 <tr key={item.id} className={selected.has(item.id) ? 'selected' : ''}>
                   <td className="checkbox-col"><Checkbox checked={selected.has(item.id)} disabled={!isSelectable(item)} onChange={checked => toggleOne(item.id, checked)} label={isSelectable(item) ? `选择 ${item.display_name}` : `${item.display_name} 仅超级管理员可批量操作`} /></td>
-                  <td><div className="ops-person-cell"><span className={`ops-avatar ${item.role.startsWith('ops_') ? 'ops-avatar-platform' : ''}`}>{item.display_name.slice(0, 1)}</span><div><strong>{item.display_name}</strong><span>{item.email}</span></div></div></td>
+                  <td><div className="gw-cell-main"><span className="gw-avatar">{item.display_name.slice(0, 1)}</span><div><strong>{item.display_name}</strong><div className="gw-cell-sub">{item.email}</div></div></div></td>
                   <td><span className={`ops-role-tag ops-role-${item.role}`}><i />{roleLabel(item.role)}</span></td>
                   <td><div className="ops-stacked-cell"><strong>{item.organization}</strong><span>{item.department}</span></div></td>
                   <td><StatusTag status={item.status} label={item.status === 'active' ? '正常' : item.status === 'suspended' ? '已停用' : item.status} /></td>
                   <td className="muted">{formatRelative(item.last_active_at)}</td>
                   <td className="muted tabular">{formatDateTime(item.created_at)}</td>
-                  <td className="action-col"><button type="button" className="ops-row-action" onClick={() => openPermissions(item)}>查看权限<Icon name="chevronRight" size={12} /></button></td>
+                  <td><button type="button" className="gw-link-button" onClick={() => openPermissions(item)}>查看权限</button></td>
                 </tr>
               ))}</tbody>
             </table>
           </TableShell>
         )}
-      </Panel>
+      </DataPanel>
 
       <ConfirmDialog
         open={Boolean(pendingStatus)}

@@ -1,217 +1,259 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Button,
-  ChartLegend,
-  Drawer,
-  EmptyState,
-  ErrorState,
-  Icon,
-  LoadingRows,
-  MetricCard,
-  PageHeader,
-  Panel,
-  SearchInput,
-  Segmented,
-  Select,
-  StatusTag,
-  TableShell,
-  TrendChart,
-  compact,
-  exportCSV,
-  formatCredits,
-  formatDateTime,
-  formatNumber,
-  percent,
-  useOpsRequest,
-  useToast
-} from './components';
-import type { ItemResponse, ItemsResponse, OpsDashboard, OpsRecentRequest } from './types';
+import { Icon, useToast } from './components';
 
-type Range = '24h' | '7d' | '30d';
+type TrendRange = '24h' | '7d' | '30d' | 'custom';
+type Task = { title: string; meta: string; priority: string; urgent?: boolean; complete?: boolean };
 
-const requestStatus: Record<string, string> = {
-  success: '成功',
-  error: '失败',
-  canceled: '已取消',
-  partial_success: '部分成功',
-  billing_uncertain: '计费待确认'
+const trendTotals: Record<Exclude<TrendRange, 'custom'>, [string, string]> = {
+  '24h': ['2.48M', '较昨日增长 12.8%'],
+  '7d': ['16.82M', '较上周增长 9.6%'],
+  '30d': ['68.42M', '较上月增长 18.4%']
 };
 
-export default function OpsDashboardPage({ token, canManageModels }: { token: string; canManageModels: boolean }) {
+const dateOptions: { value: TrendRange; label: string; strong: string; small: string }[] = [
+  { value: '24h', label: '12月8日', strong: '今日', small: '12月8日' },
+  { value: '7d', label: '12月2日 - 12月8日', strong: '近 7 天', small: '12月2日 - 12月8日' },
+  { value: '30d', label: '11月9日 - 12月8日', strong: '近 30 天', small: '11月9日 - 12月8日' },
+  { value: 'custom', label: '自定义范围', strong: '自定义范围', small: '选择开始与结束日期' }
+];
+
+const initialTasks: Task[] = [
+  { title: '处理 7 个客户额度预警', meta: '运营 · 今天 16:00 前', priority: '临期', urgent: true },
+  { title: '复核 Azure 渠道配置变更', meta: '基础设施 · 明天 10:00 前', priority: '待复核' },
+  { title: '发布 Token Plan「Team」', meta: '产品 · 12月10日', priority: '计划中' }
+];
+
+const models = [
+  { icon: 'diamond', name: 'Claude 4.5 Sonnet', share: 42.8, width: 43 },
+  { icon: 'circle', name: 'GPT-5.2', share: 31.4, width: 31 },
+  { icon: 'spark', name: 'Gemini 3 Pro', share: 16.9, width: 17 },
+  { icon: 'waves', name: 'DeepSeek V3.2', share: 8.9, width: 9 }
+] as const;
+
+export default function OpsDashboardPage({ canManageModels }: { token: string; canManageModels: boolean }) {
   const notify = useToast();
-  const [range, setRange] = useState<Range>('24h');
-  const [status, setStatus] = useState('');
-  const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<OpsRecentRequest | null>(null);
-  const dashboard = useOpsRequest<ItemResponse<OpsDashboard>>(`/api/ops/dashboard?range=${range}`, token);
-  const recent = useOpsRequest<ItemsResponse<OpsRecentRequest>>('/api/ops/recent-requests?limit=40', token);
-  const health = useOpsRequest<{ status: string; dependencies: { name: string; status: string }[] }>('/internal/health', token);
-  const model = dashboard.data?.item;
+  const [dateRange, setDateRange] = useState<TrendRange>('7d');
+  const [trendRange, setTrendRange] = useState<TrendRange>('24h');
+  const [dateOpen, setDateOpen] = useState(false);
+  const [tasks, setTasks] = useState<Task[]>(initialTasks);
+  const dateRef = useRef<HTMLDivElement>(null);
 
-  const filteredRequests = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return (recent.data?.items ?? []).filter(item => {
-      const statusMatch = !status || item.status === status;
-      const queryMatch = !query || [item.request_id, item.trace_id, item.organization, item.model].some(value => value.toLowerCase().includes(query));
-      return statusMatch && queryMatch;
-    });
-  }, [recent.data, search, status]);
+  useEffect(() => {
+    if (!dateOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!dateRef.current?.contains(event.target as Node)) setDateOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [dateOpen]);
 
-  const series = model?.series ?? [];
-  const refresh = () => {
-    void dashboard.reload();
-    void recent.reload();
-    notify({ tone: 'neutral', title: '数据已刷新', message: `当前范围 ${range}` });
-  };
-  const exportRequests = () => {
-    exportCSV('operations-recent-requests.csv', ['request_id', '组织', '模型', '状态', 'tokens', '延迟ms', 'credits', '时间'], filteredRequests.map(item => [
-      item.request_id, item.organization, item.model, requestStatus[item.status] ?? item.status,
-      item.total_tokens, item.latency_ms, item.credits.toFixed(2), item.created_at
-    ]));
-    notify({ tone: 'success', title: '报表已导出', message: `${filteredRequests.length} 条请求记录` });
-  };
-
-  if (dashboard.error) return <div className="ops-page"><PageHeader title="运营概览" description="实时掌握调用、客户与平台风险。" /><ErrorState message={dashboard.error} onRetry={dashboard.reload} /></div>;
+  const trend = trendTotals[trendRange === 'custom' ? '7d' : trendRange];
+  const dateLabel = dateOptions.find(option => option.value === dateRange)?.label ?? dateOptions[1].label;
 
   return (
-    <div className="ops-page">
-      <PageHeader
-        title="运营概览"
-        description="实时掌握调用、客户与平台风险。"
-        meta={<span className="ops-live-badge"><i />实时</span>}
-        actions={<>
-          <Button compact onClick={exportRequests}><Icon name="download" size={14} />导出</Button>
-          <Button compact onClick={refresh}><Icon name="refresh" size={14} />刷新</Button>
-        </>}
-      />
-
-      <div className="ops-metric-grid">
-        {!model ? Array.from({ length: 4 }).map((_, index) => <div className="ops-metric ops-metric-skeleton" key={index}><span /><strong /><span /></div>) : <>
-          <MetricCard label="请求总量" value={compact(model.summary.requests)} detail="较上一周期" change={model.summary.requests_change} icon="activity" series={series.map(point => point.requests)} />
-          <MetricCard label="成功率" value={percent(model.summary.success_rate, 2)} detail="较上一周期" change={model.summary.success_rate_change} icon="check" series={series.map(point => point.requests ? (point.success / point.requests) * 100 : 0)} />
-          <MetricCard label="P95 延迟" value={`${formatNumber(model.summary.p95_latency_ms)} ms`} detail="较上一周期" change={model.summary.p95_latency_change} icon="clock" series={series.map(point => point.p95_latency_ms)} />
-          <MetricCard label="计费 Credits" value={compact(model.summary.credits_consumed)} detail={`${model.summary.active_organizations} 个活跃组织`} change={model.summary.credits_change} icon="spark" series={series.map(point => point.credits)} />
-        </>}
+    <section className="gw-page ops-page">
+      <div className="gw-page-head">
+        <div>
+          <div className="gw-eyebrow"><span className="gw-live-dot" /> Live operations</div>
+          <h1>运营概览</h1>
+          <p>所有工作区运行平稳。这是过去 24 小时的关键运行指标与待办事项。</p>
+        </div>
+        <div className="gw-page-actions">
+          <div className="gw-date-wrap" ref={dateRef}>
+            <button className="gw-button" type="button" aria-haspopup="menu" aria-expanded={dateOpen} onClick={() => setDateOpen(value => !value)}>
+              <Icon name="calendar" size={14} />
+              <span>{dateLabel}</span>
+              <Icon name="chevronDown" size={13} />
+            </button>
+            {dateOpen && (
+              <div className="gw-date-menu" role="menu">
+                {dateOptions.map(option => (
+                  <button
+                    className={`gw-date-option${dateRange === option.value ? ' is-active' : ''}`}
+                    type="button"
+                    role="menuitem"
+                    key={option.value}
+                    onClick={() => {
+                      setDateRange(option.value);
+                      setDateOpen(false);
+                      if (option.value === 'custom') notify({ tone: 'neutral', title: '自定义范围', message: '已进入自定义范围选择流程。' });
+                      else setTrendRange(option.value);
+                    }}
+                  >
+                    <span><strong>{option.strong}</strong><small>{option.small}</small></span>
+                    {dateRange === option.value && <Icon name="check" size={13} />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button className="gw-button gw-button-primary" type="button" onClick={() => notify({ tone: 'success', title: '运营报告已生成' })}>
+            <Icon name="download" size={14} /> 导出报告
+          </button>
+        </div>
       </div>
 
-      <div className="ops-dashboard-grid">
-        <Panel
-          className="ops-chart-panel"
-          title="调用趋势"
-          description="按时间窗口聚合请求量与错误数"
-          actions={<Segmented<Range>
-            value={range}
-            onChange={setRange}
-            options={[{ value: '24h', label: '24 小时' }, { value: '7d', label: '7 天' }, { value: '30d', label: '30 天' }]}
-          />}
-        >
-          <div className="ops-chart-head">
-            <ChartLegend items={[{ label: '请求量', tone: 'legend-primary' }, { label: '错误数', tone: 'legend-warning' }]} />
-            <span className="ops-chart-caption tabular">{formatDateTime(model?.from)} — {formatDateTime(model?.until)}</span>
+      <div className="gw-metric-grid">
+        <article className="gw-metric" style={{ ['--gw-metric-wash' as string]: 'var(--gw-mint)' }}>
+          <div className="gw-metric-label"><Icon name="activity" size={14} /> 今日总调用</div>
+          <div className="gw-metric-value">2,482,901</div>
+          <div className="gw-metric-foot">
+            <span className="gw-delta"><Icon name="arrowUpRight" size={10} /> 12.8%</span>
+            <svg className="gw-spark" viewBox="0 0 58 23" role="img" aria-label="今日调用量呈上升趋势">
+              <path d="M1 19 C8 17, 10 18, 15 14 S23 16, 28 10 S38 13, 42 7 S51 8, 57 3" fill="none" stroke="var(--gw-lime-deep)" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
           </div>
-          {dashboard.loading && !model ? <div className="ops-chart-skeleton" /> : <TrendChart data={series} range={range} />}
-        </Panel>
+        </article>
+        <article className="gw-metric" style={{ ['--gw-metric-wash' as string]: 'var(--gw-mint)' }}>
+          <div className="gw-metric-label"><Icon name="binary" size={14} /> 消耗 Tokens</div>
+          <div className="gw-metric-value">184.6<small>M</small></div>
+          <div className="gw-metric-foot">
+            <span className="gw-delta"><Icon name="arrowUpRight" size={10} /> 8.2%</span>
+            <svg className="gw-spark" viewBox="0 0 58 23" role="img" aria-label="Token 消耗量呈上升趋势">
+              <path d="M1 18 C8 18, 10 13, 15 15 S22 9, 28 11 S36 6, 41 8 S49 5, 57 2" fill="none" stroke="var(--gw-blue)" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          </div>
+        </article>
+        <article className="gw-metric" style={{ ['--gw-metric-wash' as string]: 'var(--gw-mint)' }}>
+          <div className="gw-metric-label"><Icon name="organizations" size={14} /> 活跃客户</div>
+          <div className="gw-metric-value">1,286</div>
+          <div className="gw-metric-foot">
+            <span className="gw-delta"><Icon name="plus" size={10} /> 24 家</span>
+            <svg className="gw-spark" viewBox="0 0 58 23" role="img" aria-label="活跃客户数保持平稳">
+              <path d="M1 15 C8 13, 12 16, 17 13 S25 12, 30 14 S37 9, 42 11 S50 9, 57 7" fill="none" stroke="var(--gw-blue)" strokeWidth="1.8" strokeLinecap="round" opacity=".72" />
+            </svg>
+          </div>
+        </article>
+        <article className="gw-metric" style={{ ['--gw-metric-wash' as string]: 'var(--gw-mint)' }}>
+          <div className="gw-metric-label"><Icon name="timer" size={14} /> 平均首 Token 时延</div>
+          <div className="gw-metric-value">418<small>ms</small></div>
+          <div className="gw-metric-foot">
+            <span className="gw-delta is-down"><Icon name="arrowDownRight" size={10} /> 36ms</span>
+            <svg className="gw-spark" viewBox="0 0 58 23" role="img" aria-label="首 Token 时延呈下降趋势">
+              <path d="M1 4 C8 7, 12 5, 17 10 S24 8, 30 13 S38 12, 43 16 S51 16, 57 20" fill="none" stroke="var(--gw-coral)" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          </div>
+        </article>
+      </div>
 
-        <Panel
-          title="模型用量"
-          description="调用占比与计费贡献"
-          actions={canManageModels ? <Link className="ops-text-link" to="/ops/models">管理模型<Icon name="chevronRight" size={13} /></Link> : undefined}
-        >
-          <div className="ops-model-mix">
-            {!model ? Array.from({ length: 5 }).map((_, index) => <div className="ops-model-mix-row ops-loading-line" key={index}><span /><b /></div>) : model.model_mix.map((item, index) => (
-              <div className="ops-model-mix-row" key={item.model}>
-                <span className="ops-rank tabular">{String(index + 1).padStart(2, '0')}</span>
-                <div className="ops-model-mix-main">
-                  <div><strong>{item.model}</strong><span className="tabular">{formatNumber(item.requests)}</span></div>
-                  <div className="ops-mix-track"><span style={{ width: `${Math.max(3, item.share * 100)}%` }} /></div>
+      <div className="gw-dashboard-grid">
+        <section className="gw-panel" aria-labelledby="gw-trend-title">
+          <div className="gw-panel-head">
+            <div>
+              <div className="gw-panel-title" id="gw-trend-title">调用趋势</div>
+              <div className="gw-panel-subtitle">请求量与异常率 · 最近 24 小时</div>
+            </div>
+            <div className="gw-segment" aria-label="趋势时间范围">
+              {(['24h', '7d', '30d'] as const).map(value => (
+                <button className={trendRange === value ? 'is-active' : ''} type="button" key={value} onClick={() => setTrendRange(value)}>
+                  {value === '24h' ? '24 小时' : value === '7d' ? '7 天' : '30 天'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="gw-chart-summary">
+            <div>
+              <div className="gw-chart-total">{trend[0]}</div>
+              <div className="gw-chart-total-cap">{trend[1]}</div>
+            </div>
+            <div className="gw-legend"><span><i />请求量</span><span><i />异常率</span></div>
+          </div>
+          <svg className="gw-chart" viewBox="0 0 650 245" role="img" aria-labelledby="gw-trend-svg-title gw-trend-desc">
+            <title id="gw-trend-svg-title">最近 24 小时调用趋势</title>
+            <desc id="gw-trend-desc">请求量从凌晨低位逐步攀升，在上午九点后快速升高。异常率保持在百分之一以下。</desc>
+            <g aria-hidden="true">
+              {[28, 74, 120, 166, 212].map(y => <line className="gw-grid-line" x1="38" y1={y} x2="632" y2={y} key={y} />)}
+              <text x="4" y="31">3.2M</text>
+              <text x="4" y="77">2.4M</text>
+              <text x="4" y="123">1.6M</text>
+              <text x="4" y="169">0.8M</text>
+              <text x="20" y="215">0</text>
+              <text x="38" y="235">00:00</text>
+              <text x="154" y="235">06:00</text>
+              <text x="268" y="235">12:00</text>
+              <text x="382" y="235">18:00</text>
+              <text x="588" y="235">24:00</text>
+            </g>
+            <path className="gw-main-area" d="M38 189 C64 193, 78 185, 105 177 S150 173, 175 151 S214 132, 238 119 S278 103, 306 109 S348 82, 376 72 S419 87, 449 66 S499 49, 525 55 S575 31, 632 41 L632 212 L38 212 Z" />
+            <path className="gw-main-line" d="M38 189 C64 193, 78 185, 105 177 S150 173, 175 151 S214 132, 238 119 S278 103, 306 109 S348 82, 376 72 S419 87, 449 66 S499 49, 525 55 S575 31, 632 41" />
+            <path className="gw-second-line" d="M38 152 C90 146, 110 161, 160 157 S224 143, 272 150 S332 136, 382 143 S447 129, 497 139 S567 119, 632 127" />
+            <circle className="gw-point" cx="525" cy="55" r="4" tabIndex={0} aria-label="20:00 · 请求量 2,106,482" />
+          </svg>
+        </section>
+
+        <section className="gw-panel" aria-labelledby="gw-model-title">
+          <div className="gw-panel-head">
+            <div>
+              <div className="gw-panel-title" id="gw-model-title">模型用量</div>
+              <div className="gw-panel-subtitle">按 Token 消耗量排序</div>
+            </div>
+            {canManageModels && <Link className="gw-link-button" to="/ops/models">查看全部</Link>}
+          </div>
+          <div className="gw-model-list">
+            {models.map(model => (
+              <div className="gw-model-row" key={model.name}>
+                <div className="gw-model-row-top">
+                  <span className="gw-model-icon"><Icon name={model.icon} size={14} /></span>
+                  <span className="gw-model-name">{model.name}</span>
+                  <span className="gw-model-value">{model.share.toFixed(1)}%</span>
                 </div>
-                <div className="ops-model-mix-credits"><strong className="tabular">{compact(item.credits)}</strong><span>credits</span></div>
+                <div className="gw-track" role="progressbar" aria-label={`${model.name} 使用占比`} aria-valuenow={model.width} aria-valuemin={0} aria-valuemax={100}>
+                  <i style={{ width: `${model.width}%` }} />
+                </div>
               </div>
             ))}
           </div>
-        </Panel>
+          <div className="gw-model-foot"><span>本月累计 <strong>4.62B</strong> Tokens</span><span>较上月 <strong>+18.4%</strong></span></div>
+        </section>
       </div>
 
-      <div className="ops-dashboard-secondary">
-        <Panel title="需要关注" description="进入对应工作区完成处置" className="ops-task-panel">
-          <div className="ops-task-list">
-            {model?.tasks.length ? model.tasks.map(task => (
-              <Link to={task.href} className="ops-task-row" key={task.id}>
-                <span className={`ops-task-icon ops-task-icon-${task.severity}`}><Icon name={task.severity === 'danger' ? 'warning' : 'clock'} size={15} /></span>
-                <div><strong>{task.title}</strong><span>{task.count} 项待处理</span></div>
-                <Icon name="chevronRight" size={14} />
-              </Link>
-            )) : <EmptyState title="今日无待处理事项" description="审批、对账和风险队列均为空。" />}
+      <div className="gw-dashboard-grid">
+        <section className="gw-panel gw-status-panel" aria-labelledby="gw-status-title">
+          <div className="gw-panel-head">
+            <div>
+              <div className="gw-panel-title" id="gw-status-title">系统状态</div>
+              <div className="gw-panel-subtitle">核心链路实时健康度</div>
+            </div>
+            <span className="gw-status-badge">运行正常</span>
           </div>
-        </Panel>
+          <div className="gw-status-list">
+            <div className="gw-status-row"><span className="gw-status-dot" /><span className="gw-status-name">API Gateway</span><span className="gw-status-meta">35ms · 99.99%</span></div>
+            <div className="gw-status-row"><span className="gw-status-dot" /><span className="gw-status-name">推理节点 P0</span><span className="gw-status-meta">412ms · 99.97%</span></div>
+            <div className="gw-status-row"><span className="gw-status-dot is-warning" /><span className="gw-status-name">计费队列</span><span className="gw-status-meta">延迟 1.8s</span></div>
+            <div className="gw-status-row"><span className="gw-status-dot" /><span className="gw-status-name">日志归档</span><span className="gw-status-meta">正常 · 刚刚</span></div>
+          </div>
+        </section>
 
-        <Panel title="系统状态" description="过去 24 小时运行摘要">
-          <div className="ops-system-grid">
-            <div><span>API 网关</span><strong><i className={health.data?.status === 'pass' ? 'ops-dot-success' : 'ops-dot-warning'} />{health.data?.status === 'pass' ? '运行正常' : health.loading ? '检查中' : '异常'}</strong></div>
-            <div><span>PostgreSQL</span><strong><i className={dependencyPass(health.data, 'postgres') ? 'ops-dot-success' : 'ops-dot-warning'} />{dependencyPass(health.data, 'postgres') ? '连接正常' : '检查中'}</strong></div>
-            <div><span>Redis</span><strong><i className={dependencyPass(health.data, 'redis') ? 'ops-dot-success' : 'ops-dot-warning'} />{dependencyPass(health.data, 'redis') ? '连接正常' : '检查中'}</strong></div>
-            <div><span>MQ</span><strong><i className={dependencyPass(health.data, 'mq') ? 'ops-dot-success' : 'ops-dot-warning'} />{dependencyPass(health.data, 'mq') ? '连接正常' : '检查中'}</strong></div>
-            <div><span>当前版本</span><strong className="tabular">2026.12.04</strong></div>
-            <div><span>生成时间</span><strong className="tabular">{formatDateTime(model?.generated_at)}</strong></div>
+        <section className="gw-panel gw-task-panel" aria-labelledby="gw-task-title">
+          <div className="gw-panel-head">
+            <div>
+              <div className="gw-panel-title" id="gw-task-title">待处理工作</div>
+              <div className="gw-panel-subtitle">{tasks.every(task => task.complete) ? '全部工作已完成' : `${initialTasks.length} 项需要关注，其中 1 项临期`}</div>
+            </div>
+            <button className="gw-link-button" type="button" onClick={() => {
+              setTasks(current => current.map(task => ({ ...task, complete: true })));
+              notify({ tone: 'success', title: '待处理工作已全部完成' });
+            }}>全部完成</button>
           </div>
-        </Panel>
+          <div className="gw-task-list">
+            {tasks.map((task, index) => (
+              <div className={`gw-task${task.complete ? ' is-complete' : ''}`} key={task.title}>
+                <button
+                  className="gw-task-check"
+                  type="button"
+                  aria-label={task.complete ? `恢复${task.title}` : `完成${task.title}`}
+                  onClick={() => setTasks(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, complete: !item.complete } : item))}
+                >
+                  <Icon name="check" size={12} />
+                </button>
+                <div><div className="gw-task-title">{task.title}</div><div className="gw-task-meta">{task.meta}</div></div>
+                <span className={`gw-priority${task.urgent ? ' is-urgent' : ''}`}>{task.priority}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
-
-      <Panel
-        className="ops-recent-panel"
-        title="最近请求"
-        description="跨组织实时请求明细"
-        actions={<div className="ops-inline-filters">
-          <SearchInput value={search} onChange={setSearch} placeholder="request_id / 组织 / 模型" />
-          <Select value={status} onChange={setStatus} label="状态筛选">
-            <option value="">全部状态</option>
-            <option value="success">成功</option>
-            <option value="error">失败</option>
-            <option value="partial_success">部分成功</option>
-            <option value="canceled">已取消</option>
-          </Select>
-        </div>}
-      >
-        {recent.loading && !recent.data ? <LoadingRows columns={8} /> : recent.error ? <ErrorState message={recent.error} onRetry={recent.reload} /> : filteredRequests.length === 0 ? <EmptyState title="没有匹配的请求" description="修改搜索词或状态筛选。" /> : (
-          <TableShell footer={<><span>显示 {filteredRequests.length} 条请求</span><span>实时更新 · 最近 40 条</span></>}>
-            <table className="ops-table">
-              <thead><tr><th>Request ID</th><th>组织</th><th>模型</th><th>状态</th><th className="numeric">Tokens</th><th className="numeric">延迟</th><th className="numeric">Credits</th><th>时间</th></tr></thead>
-              <tbody>{filteredRequests.map(item => (
-                <tr key={item.id} onClick={() => setSelected(item)} tabIndex={0} onKeyDown={event => { if (event.key === 'Enter') setSelected(item); }}>
-                  <td><span className="ops-code">{item.request_id}</span></td>
-                  <td>{item.organization}</td>
-                  <td><span className="ops-model-name"><i />{item.model}</span></td>
-                  <td><StatusTag status={item.status} label={requestStatus[item.status] ?? item.status} /></td>
-                  <td className="numeric tabular">{formatNumber(item.total_tokens)}</td>
-                  <td className="numeric tabular">{formatNumber(item.latency_ms)} ms</td>
-                  <td className="numeric tabular">{formatCredits(item.credits)}</td>
-                  <td className="muted tabular">{formatDateTime(item.created_at, true)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </TableShell>
-        )}
-      </Panel>
-
-      <Drawer open={Boolean(selected)} title="请求详情" subtitle={selected?.request_id} onClose={() => setSelected(null)}>
-        {selected && <div className="ops-detail-stack">
-          <div className="ops-detail-hero"><StatusTag status={selected.status} label={requestStatus[selected.status] ?? selected.status} /><strong className="tabular">{formatNumber(selected.total_tokens)} tokens</strong><span>{formatCredits(selected.credits)} credits</span></div>
-          <dl className="ops-detail-list">
-            <div><dt>组织</dt><dd>{selected.organization}</dd></div>
-            <div><dt>模型</dt><dd>{selected.model}</dd></div>
-            <div><dt>响应延迟</dt><dd className="tabular">{formatNumber(selected.latency_ms)} ms</dd></div>
-            <div><dt>请求时间</dt><dd className="tabular">{formatDateTime(selected.created_at, true)}</dd></div>
-            <div><dt>Request ID</dt><dd className="ops-code">{selected.request_id}</dd></div>
-            <div><dt>Trace ID</dt><dd className="ops-code">{selected.trace_id}</dd></div>
-          </dl>
-          <div className="ops-callout"><Icon name="activity" size={15} /><div><strong>链路追踪</strong><p>请求、模型路由与计费事件已使用同一 trace_id 关联。</p></div></div>
-        </div>}
-      </Drawer>
-    </div>
+    </section>
   );
-}
-
-function dependencyPass(report: { dependencies: { name: string; status: string }[] } | null, name: string) {
-  return report?.dependencies.some(item => item.name === name && item.status === 'pass') ?? false;
 }

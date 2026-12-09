@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { request } from '../lib/api';
 import {
   Button, ConfirmDialog, EmptyState, ErrorState, Icon, LoadingRows, PageHeader, Panel,
-  StatusTag, TableShell, exportCSV, formatDateTime, formatNumber, useOpsRequest, useToast
+  MiniStats, StatusTag, TableShell, exportCSV, formatDateTime, formatNumber, useOpsRequest, useToast
 } from './components';
 import type { ItemsResponse } from './types';
 
@@ -56,6 +56,8 @@ export default function OpsFinancePage({ token, role }: { token: string; role: s
 
   const openDifferences = (differences.data?.items ?? []).filter(item => item.status === 'open').length;
   const currentRun = runs.data?.items.find(item => item.id === selectedRun);
+  const runCount = runs.data?.items.length ?? 0;
+  const checkedRecords = runs.data?.items.reduce((total, item) => total + item.total_records, 0) ?? 0;
 
   const runReconciliation = async () => {
     const until = new Date();
@@ -105,22 +107,22 @@ export default function OpsFinancePage({ token, role }: { token: string; role: s
   };
 
   return (
-    <div className="ops-page">
+    <div className="gw-page ops-page">
       <PageHeader
         title="财务与对账"
         description="账务差异识别与资金风险处置；模型定价在「模型管理」维护。"
-        meta={<span className="ops-count-badge tabular">{openDifferences} 待处理</span>}
         actions={<>
           <Button compact onClick={exportFinance}><Icon name="download" size={14} />导出</Button>
           <Button compact onClick={() => { void runs.reload(); void differences.reload(); notify({ tone: 'neutral', title: '财务数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 
-      <div className="ops-summary-strip">
-        <div><span>未关闭差异</span><strong className="tabular">{openDifferences}</strong><small>冲正前必须审批</small></div>
-        <div><span>对账批次</span><strong className="tabular">{runs.data?.items.length ?? 0}</strong><small>可重跑、幂等</small></div>
-        <div><span>当前角色</span><strong>{canManageFinance ? '可处置' : '只读'}</strong><small>{role === 'ops_finance_admin' ? '财务运营' : role === 'ops_super_admin' ? '超级管理员' : '管理员'}</small></div>
-      </div>
+      <MiniStats items={[
+        { icon: 'warning', value: openDifferences, label: '未关闭账务差异' },
+        { icon: 'activity', value: runCount, label: '历史对账批次' },
+        { icon: 'binary', value: formatNumber(checkedRecords), label: '累计核对记录' },
+        { icon: 'lock', value: canManageFinance ? '可处置' : '只读', label: role === 'ops_finance_admin' ? '财务运营权限' : role === 'ops_super_admin' ? '超级管理员权限' : '管理员权限' }
+      ]} />
 
       <div className="ops-finance-grid">
         <Panel

@@ -35,7 +35,19 @@ func payloadInt(payload map[string]any, key string) int64 {
 	return 0
 }
 
-func applyContractEventDB(ctx context.Context, s *DBStore, event ContractEvent) error {
+// payloadCreditsField reads a credit amount either as micro credits or as a
+// plain credit number (multiplied to micro units).
+func payloadCreditsField(payload map[string]any, microKey, creditsKey string) int64 {
+	if v, ok := payload[microKey].(float64); ok {
+		return int64(v)
+	}
+	if v, ok := payload[creditsKey].(float64); ok {
+		return int64(v) * 1_000_000
+	}
+	return 0
+}
+
+func applyEntitlementEventDB(ctx context.Context, s *DBStore, event EntitlementEvent) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -47,21 +59,15 @@ func applyContractEventDB(ctx context.Context, s *DBStore, event ContractEvent) 
 	}
 	var receivedID int64
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO contract_sync_events(event_id,event_type,org_id,contract_id,payload,status)
-		VALUES($1,$2,$3,$4,$5,'received')
+		INSERT INTO entitlement_sync_events(event_id,event_type,org_id,payload,status)
+		VALUES($1,$2,$3,$4,'received')
 		ON CONFLICT(event_id) DO NOTHING
-		RETURNING id`, event.EventID, event.EventType, event.OrgID, event.ContractID, payloadRaw).Scan(&receivedID)
+		RETURNING id`, event.EventID, event.EventType, event.OrgID, payloadRaw).Scan(&receivedID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	if event.ContractID == nil && event.Payload["contract_id"] != nil {
-		id := payloadInt(event.Payload, "contract_id")
-		if id > 0 {
-			event.ContractID = &id
-		}
 	}
 	switch event.EventType {
 	case "balance_issue":
@@ -72,14 +78,14 @@ func applyContractEventDB(ctx context.Context, s *DBStore, event ContractEvent) 
 		sourceID := payloadString(event.Payload, "source_id", "external:"+event.EventID)
 		periodKey := payloadString(event.Payload, "period_key", "one_time")
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+			INSERT INTO quota_accounts(org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 				total_micro_credits,remaining_micro_credits,overflow_policy,priority,status)
-			VALUES($1,$2,'org',$3,'balance',$4,'one_time',$5,$6,$6,'reject',50,'active')
+			VALUES($1,'org',$2,'balance',$3,'one_time',$4,$5,$5,'reject',50,'active')
 			ON CONFLICT(org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
 				total_micro_credits=quota_accounts.total_micro_credits+EXCLUDED.total_micro_credits,
 				remaining_micro_credits=quota_accounts.remaining_micro_credits+EXCLUDED.remaining_micro_credits,
 				status='active',updated_at=now()`,
-			event.OrgID, event.ContractID, event.OrgID, sourceID, periodKey, amount); err != nil {
+			event.OrgID, event.OrgID, sourceID, periodKey, amount); err != nil {
 			return err
 		}
 	case "package_issue", "package_reset":
@@ -91,14 +97,26 @@ func applyContractEventDB(ctx context.Context, s *DBStore, event ContractEvent) 
 		periodType := payloadString(event.Payload, "period_type", "monthly")
 		periodKey := payloadString(event.Payload, "period_key", periodType+":"+timeNowDate())
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+			INSERT INTO quota_accounts(org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 				total_micro_credits,remaining_micro_credits,overflow_policy,priority,status)
-			VALUES($1,$2,'org',$3,'period_package',$4,$5,$6,$7,$7,'reject',40,'active')
+			VALUES($1,'org',$2,'period_package',$3,$4,$5,$6,$6,'reject',40,'active')
 			ON CONFLICT(org_id,owner_type,owner_id,source_type,source_id,period_key) DO UPDATE SET
 				total_micro_credits=EXCLUDED.total_micro_credits,
 				remaining_micro_credits=EXCLUDED.remaining_micro_credits,
-				reset_at=COALESCE($8::timestamptz,quota_accounts.reset_at),status='active',updated_at=now()`,
-			event.OrgID, event.ContractID, event.OrgID, sourceID, periodType, periodKey, amount, event.Payload["reset_at"]); err != nil {
+				reset_at=COALESCE($7::timestamptz,quota_accounts.reset_at),status='active',updated_at=now()`,
+			event.OrgID, event.OrgID, sourceID, periodType, periodKey, amount, event.Payload["reset_at"]); err != nil {
+			return err
+		}
+	case "coding_plan_subscribe":
+		if err := upsertCodingPlanSubscription(ctx, tx, event); err != nil {
+			return err
+		}
+	case "token_plan_subscribe":
+		if err := upsertTokenPlanSubscription(ctx, tx, event); err != nil {
+			return err
+		}
+	case "subscription_expire":
+		if err := expireSubscription(ctx, tx, event); err != nil {
 			return err
 		}
 	case "seat_issue":
@@ -144,23 +162,133 @@ func applyContractEventDB(ctx context.Context, s *DBStore, event ContractEvent) 
 		if status == "" {
 			return fmt.Errorf("status_change requires status")
 		}
-		if event.ContractID != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE contracts SET status=$2,updated_at=now() WHERE id=$1`, *event.ContractID, status); err != nil {
-				return err
-			}
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE organizations SET status=$2,updated_at=now() WHERE id=$1`, event.OrgID, status); err != nil {
 			return err
 		}
+		if externalID := payloadString(event.Payload, "external_id", ""); externalID != "" {
+			table, err := subscriptionTable(payloadString(event.Payload, "subscription_type", ""))
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+				`UPDATE %s SET status=$2,updated_at=now() WHERE org_id=$1 AND external_id=$3`, table),
+				event.OrgID, status, externalID); err != nil {
+				return err
+			}
+		}
 	case "usage_report":
 	default:
-		return fmt.Errorf("unsupported contract event type %s", event.EventType)
+		return fmt.Errorf("unsupported entitlement event type %s", event.EventType)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE contract_sync_events SET status='processed',processed_at=now() WHERE id=$1`, receivedID); err != nil {
+		UPDATE entitlement_sync_events SET status='processed',processed_at=now() WHERE id=$1`, receivedID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func subscriptionTable(subscriptionType string) (string, error) {
+	switch subscriptionType {
+	case "coding_plan":
+		return "org_coding_plan_subscriptions", nil
+	case "token_plan":
+		return "org_token_plan_subscriptions", nil
+	default:
+		return "", fmt.Errorf("subscription_type must be coding_plan or token_plan")
+	}
+}
+
+// upsertCodingPlanSubscription records a synced Coding Plan subscription.
+// Window credits are snapshot fields of the subscription record; the runtime
+// ledger buckets are provisioned separately via package/seat events.
+func upsertCodingPlanSubscription(ctx context.Context, tx *sql.Tx, event EntitlementEvent) error {
+	externalID := payloadString(event.Payload, "external_id", event.EventID)
+	// Latest synced subscription wins: expire previous active records so the
+	// one-active-subscription invariant survives renewals and replacements.
+	if payloadString(event.Payload, "status", "active") == "active" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE org_coding_plan_subscriptions SET status='expired',updated_at=now()
+			WHERE org_id=$1 AND status='active' AND external_id<>$2`, event.OrgID, externalID); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO org_coding_plan_subscriptions(org_id,plan_id,plan_version_id,external_id,tier,seat_count,
+			five_hour_credits_micro,weekly_credits_micro,monthly_credits_micro,status,effective_at,expires_at)
+		VALUES($1,NULLIF($2,0),NULLIF($3,0),$4,
+		       $5,CASE WHEN $6>0 THEN $6 ELSE 1 END,$7,$8,$9,
+		       COALESCE(NULLIF($10::text,''),'active'),now(),$11)
+		ON CONFLICT (org_id,external_id) DO UPDATE SET
+			plan_id=COALESCE(EXCLUDED.plan_id,org_coding_plan_subscriptions.plan_id),
+			plan_version_id=COALESCE(EXCLUDED.plan_version_id,org_coding_plan_subscriptions.plan_version_id),
+			tier=EXCLUDED.tier,
+			seat_count=EXCLUDED.seat_count,
+			five_hour_credits_micro=EXCLUDED.five_hour_credits_micro,
+			weekly_credits_micro=EXCLUDED.weekly_credits_micro,
+			monthly_credits_micro=EXCLUDED.monthly_credits_micro,
+			status=EXCLUDED.status,
+			expires_at=COALESCE(EXCLUDED.expires_at,org_coding_plan_subscriptions.expires_at),
+			synced_at=now(),updated_at=now()`,
+		event.OrgID, payloadInt(event.Payload, "plan_id"), payloadInt(event.Payload, "plan_version_id"),
+		externalID, payloadString(event.Payload, "tier", "standard"), payloadInt(event.Payload, "seat_count"),
+		payloadCreditsField(event.Payload, "five_hour_credits_micro", "five_hour_credits"),
+		payloadCreditsField(event.Payload, "weekly_credits_micro", "weekly_credits"),
+		payloadCreditsField(event.Payload, "monthly_credits_micro", "monthly_credits"),
+		payloadString(event.Payload, "status", "active"), event.Payload["expires_at"])
+	return err
+}
+
+// upsertTokenPlanSubscription records a synced Token Plan subscription. Token
+// Plan grants natural-month credit buckets instead of fair-use windows.
+func upsertTokenPlanSubscription(ctx context.Context, tx *sql.Tx, event EntitlementEvent) error {
+	externalID := payloadString(event.Payload, "external_id", event.EventID)
+	if payloadString(event.Payload, "status", "active") == "active" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE org_token_plan_subscriptions SET status='expired',updated_at=now()
+			WHERE org_id=$1 AND status='active' AND external_id<>$2`, event.OrgID, externalID); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO org_token_plan_subscriptions(org_id,plan_id,plan_version_id,external_id,tier,seat_count,
+			monthly_credits_micro,period_key,status,effective_at,expires_at)
+		VALUES($1,NULLIF($2,0),NULLIF($3,0),$4,
+		       $5,CASE WHEN $6>0 THEN $6 ELSE 1 END,$7,
+		       COALESCE(NULLIF($8::text,''),to_char(now(),'YYYY-MM')),
+		       COALESCE(NULLIF($9::text,''),'active'),now(),$10)
+		ON CONFLICT (org_id,external_id) DO UPDATE SET
+			plan_id=COALESCE(EXCLUDED.plan_id,org_token_plan_subscriptions.plan_id),
+			plan_version_id=COALESCE(EXCLUDED.plan_version_id,org_token_plan_subscriptions.plan_version_id),
+			tier=EXCLUDED.tier,
+			seat_count=EXCLUDED.seat_count,
+			monthly_credits_micro=EXCLUDED.monthly_credits_micro,
+			period_key=EXCLUDED.period_key,
+			status=EXCLUDED.status,
+			expires_at=COALESCE(EXCLUDED.expires_at,org_token_plan_subscriptions.expires_at),
+			synced_at=now(),updated_at=now()`,
+		event.OrgID, payloadInt(event.Payload, "plan_id"), payloadInt(event.Payload, "plan_version_id"),
+		externalID, payloadString(event.Payload, "tier", "standard"), payloadInt(event.Payload, "seat_count"),
+		payloadCreditsField(event.Payload, "monthly_credits_micro", "monthly_credits"),
+		payloadString(event.Payload, "period_key", ""), payloadString(event.Payload, "status", "active"),
+		event.Payload["expires_at"])
+	return err
+}
+
+func expireSubscription(ctx context.Context, tx *sql.Tx, event EntitlementEvent) error {
+	table, err := subscriptionTable(payloadString(event.Payload, "subscription_type", ""))
+	if err != nil {
+		return err
+	}
+	externalID := payloadString(event.Payload, "external_id", "")
+	if externalID != "" {
+		_, err = tx.ExecContext(ctx, fmt.Sprintf(
+			`UPDATE %s SET status='expired',updated_at=now() WHERE org_id=$1 AND external_id=$2`, table),
+			event.OrgID, externalID)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(
+		`UPDATE %s SET status='expired',updated_at=now() WHERE org_id=$1 AND status='active'`, table), event.OrgID)
+	return err
 }
 
 func timeNowDate() string { return "period" }
@@ -225,14 +353,13 @@ func provisionSeatEntitlements(ctx context.Context, tx *sql.Tx, seatID int64, se
 func upsertSeatQuotaAccount(ctx context.Context, tx *sql.Tx, seatID int64, periodType string, priority int64, credits int64, overflow string) error {
 	sourceID := fmt.Sprintf("seat:%d:%s", seatID, periodType)
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO quota_accounts(org_id,contract_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
+		INSERT INTO quota_accounts(org_id,owner_type,owner_id,source_type,source_id,period_type,period_key,
 			total_micro_credits,remaining_micro_credits,overflow_policy,priority,status,reset_at,effective_at)
 		VALUES((SELECT org_id FROM seats WHERE id=$1),
-		       (SELECT id FROM contracts WHERE org_id=(SELECT org_id FROM seats WHERE id=$1) AND status='active' ORDER BY created_at DESC LIMIT 1),
 		       'seat',$1,'seat_quota',$2,$3,
 		       CASE $3
 		         WHEN 'five_hour' THEN 'five_hour:'||to_char(date_trunc('hour',now()),'YYYYMMDDHH24')
-		         WHEN 'weekly' THEN 'weekly:'||to_char(date_trunc('week',now()),'YYYYMMDD')
+		         WHEN 'weekly' THEN 'weekly:'||to_char(date_trunc('week',now()),'YYYYMM')
 		         ELSE 'monthly:'||to_char(date_trunc('month',now()),'YYYYMM')
 		       END,
 		       $4,$4,$6,$5,'active',

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { request } from '../lib/api';
 import {
-  Button, Drawer, EmptyState, ErrorState, Icon, LoadingRows, PageHeader, Panel,
-  SearchInput, Select, StatusTag, TableShell, exportCSV, formatDateTime, formatRelative,
+  Button, DataPanel, Drawer, EmptyState, ErrorState, Icon, LoadingRows, PageHeader,
+  MiniStats, SearchInput, Select, StatusTag, TableShell, exportCSV, formatDateTime, formatRelative,
   roleLabel, useOpsRequest, useToast
 } from './components';
 import type { ItemsResponse, OpsUser } from './types';
@@ -36,6 +36,10 @@ export default function OpsSystemUsersPage({ token, currentRole, currentUserID, 
   const [roleUser, setRoleUser] = useState<OpsUser | null>(null);
   const [newRole, setNewRole] = useState('');
   const canManageRoles = currentRole === 'ops_super_admin';
+  const systemUsers = users.data?.items ?? [];
+  const activeSystemUsers = systemUsers.filter(item => item.status === 'active').length;
+  const adminSystemUsers = systemUsers.filter(item => item.role === 'ops_admin').length;
+  const superAdminSystemUsers = systemUsers.filter(item => item.role === 'ops_super_admin').length;
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -89,20 +93,26 @@ export default function OpsSystemUsersPage({ token, currentRole, currentUserID, 
   };
 
   return (
-    <div className="ops-page">
+    <div className="gw-page ops-page">
       <PageHeader
-        title="系统用户"
-        description="平台自身的运营账号、角色与权限，独立于客户外部用户管理。"
-        meta={<span className="ops-count-badge tabular">{users.data?.items.length ?? 0} 个系统账号</span>}
+        title="系统用户管理"
+        description="管理后台账号、角色权限、访问范围与安全认证状态。"
         actions={<>
           <Button compact onClick={exportUsers}><Icon name="download" size={14} />导出</Button>
           <Button compact onClick={() => { void users.reload(); notify({ tone: 'neutral', title: '系统用户数据已刷新' }); }}><Icon name="refresh" size={14} />刷新</Button>
         </>}
       />
 
-      <Panel className="ops-work-panel">
-        <div className="ops-table-toolbar">
-          <div className="ops-toolbar-left">
+      <MiniStats items={[
+        { icon: 'lock', value: systemUsers.length, label: '系统账号总数' },
+        { icon: 'activity', value: activeSystemUsers, label: '正常账号' },
+        { icon: 'users', value: adminSystemUsers, label: '运营管理员' },
+        { icon: 'check', value: superAdminSystemUsers, label: '超级管理员' }
+      ]} />
+
+      <DataPanel>
+        <div className="gw-toolbar">
+          <div className="gw-toolbar-left">
             <SearchInput value={search} onChange={setSearch} placeholder="搜索姓名或邮箱" />
             <Select value={role} onChange={setRole} label="角色筛选">
               <option value="">全部角色</option>
@@ -114,12 +124,13 @@ export default function OpsSystemUsersPage({ token, currentRole, currentUserID, 
               <option value="suspended">已停用</option>
             </Select>
           </div>
-          <div className="ops-toolbar-right"><span>{filtered.length} 个结果</span></div>
+          <div className="gw-toolbar-spacer" />
+          <span className="gw-toolbar-meta">共 {filtered.length} 个账号</span>
         </div>
 
         {users.loading && !users.data ? <LoadingRows columns={7} /> : users.error ? <ErrorState message={users.error} onRetry={users.reload} /> : filtered.length === 0 ? <EmptyState title="没有匹配的系统用户" description="修改搜索词、角色或状态筛选。" /> : (
           <TableShell footer={<><span>显示 {filtered.length} / {users.data?.items.length ?? 0} 个系统账号</span><span>角色变更仅超级管理员可执行</span></>}>
-            <table className="ops-table">
+            <table className="gw-table ops-table">
               <thead><tr>
                 <th><button type="button" className="ops-sort-head" onClick={() => toggleSort('display_name')}>账号{sortKey === 'display_name' && <Icon name={sortDirection === 'asc' ? 'arrowUp' : 'arrowDown'} size={11} />}</button></th>
                 <th><button type="button" className="ops-sort-head" onClick={() => toggleSort('role')}>角色{sortKey === 'role' && <Icon name={sortDirection === 'asc' ? 'arrowUp' : 'arrowDown'} size={11} />}</button></th>
@@ -130,18 +141,18 @@ export default function OpsSystemUsersPage({ token, currentRole, currentUserID, 
               </tr></thead>
               <tbody>{filtered.map(item => (
                 <tr key={item.id}>
-                  <td><div className="ops-person-cell"><span className="ops-avatar ops-avatar-platform">{item.display_name.slice(0, 1)}</span><div><strong>{item.display_name}</strong><span>{item.email}</span></div></div></td>
+                  <td><div className="gw-cell-main"><span className="gw-avatar">{item.display_name.slice(0, 1)}</span><div><strong>{item.display_name}</strong><div className="gw-cell-sub">{item.email}</div></div></div></td>
                   <td><span className={`ops-role-tag ops-role-${item.role}`}><i />{roleLabel(item.role)}</span></td>
                   <td><StatusTag status={item.status} label={item.status === 'active' ? '正常' : item.status === 'suspended' ? '已停用' : item.status} /></td>
                   <td className="muted">{formatRelative(item.last_active_at)}</td>
                   <td className="muted tabular">{formatDateTime(item.created_at)}</td>
-                  <td className="action-col"><button type="button" className="ops-row-action" onClick={() => openPermissions(item)}>查看权限<Icon name="chevronRight" size={12} /></button></td>
+                  <td><button type="button" className="gw-link-button" onClick={() => openPermissions(item)}>编辑权限</button></td>
                 </tr>
               ))}</tbody>
             </table>
           </TableShell>
         )}
-      </Panel>
+      </DataPanel>
 
       <Drawer open={Boolean(roleUser)} title="角色与权限" subtitle={roleUser ? `${roleUser.display_name} · ${roleUser.email}` : ''} onClose={() => setRoleUser(null)}>
         {roleUser && <div className="ops-detail-stack">
