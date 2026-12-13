@@ -52,6 +52,9 @@ func registerAPIRoutes(router *gin.Engine, store *identity.Store, usageStore *us
 	}
 	if commercialStore != nil {
 		authenticated.GET("/billing/overview", requirePermission("billing:read"), billingOverview(commercialStore))
+		authenticated.GET("/console/plan", consolePlan(commercialStore))
+		authenticated.GET("/console/team-usage", consoleTeamUsage(commercialStore))
+		authenticated.GET("/console/my-usage", consoleMyUsage(commercialStore))
 	}
 	if governanceStore != nil {
 		authenticated.GET("/finance-center", requirePermission("finance:read"), financeCenter(governanceStore))
@@ -880,6 +883,49 @@ func mustJSON(value any) []byte {
 		return []byte("{}")
 	}
 	return data
+}
+
+func consoleTeamUsage(store *commercial.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rangeName := c.DefaultQuery("range", "7d")
+		session := current(c)
+		item, err := store.TeamUsage(c.Request.Context(), session.User.ID, "coding_plan", rangeName)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load team usage failed")
+			return
+		}
+		if !item.IsOrgAdmin {
+			errorResponse(c, http.StatusForbidden, "team usage is only visible to organization admins")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func consolePlan(store *commercial.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		planType := c.DefaultQuery("plan_type", "coding_plan")
+		session := current(c)
+		item, err := store.ConsolePlanOverview(c.Request.Context(), session.User.ID, planType)
+		if err != nil {
+			errorResponse(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
+}
+
+func consoleMyUsage(store *commercial.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rangeName := c.DefaultQuery("range", "7d")
+		session := current(c)
+		item, err := store.MyUsage(c.Request.Context(), session.User.ID, rangeName)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "load my usage failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"item": item})
+	}
 }
 
 func billingOverview(store *commercial.Store) gin.HandlerFunc {

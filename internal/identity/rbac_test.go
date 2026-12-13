@@ -38,8 +38,9 @@ func TestRolePermissionMatrixDenies(t *testing.T) {
 func TestFeatureMenus(t *testing.T) {
 	userMenus := Menus(RoleUser)
 	expected := []string{
-		"/console/overview", "/console/analysis", "/console/api-keys",
-		"/console/model-prices", "/console/alerts",
+		"/console/overview",
+		"/console/api-usage", "/console/coding-plans", "/console/coding-my-plan",
+		"/console/token-plans", "/console/token-usage", "/console/docs",
 	}
 	for _, path := range expected {
 		if !containsMenu(userMenus, path) {

@@ -14,7 +14,7 @@ import {
 } from 'react';
 import { request } from '../lib/api';
 
-type IconName =
+export type IconName =
   | 'overview'
   | 'models'
   | 'organizations'

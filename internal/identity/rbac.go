@@ -29,13 +29,15 @@ var rolePermissions = map[string]map[string]bool{
 
 var roleMenus = map[string][]Menu{
 	RoleUser: {
-		{Title: "我的用量", Path: "/console/overview"},
-		{Title: "深度分析", Path: "/console/analysis"},
-		{Title: "额度与套餐", Path: "/console/plans"},
-		{Title: "请求明细", Path: "/console/request-logs"},
-		{Title: "API Key", Path: "/console/api-keys"},
-		{Title: "模型与价格", Path: "/console/model-prices"},
-		{Title: "告警中心", Path: "/console/alerts"},
+		{Title: "用户控制台", Path: "/console/overview"},
+		{Title: "用量统计", Path: "/console/api-usage"},
+		{Title: "套餐管理", Path: "/console/coding-plans"},
+		{Title: "我的套餐", Path: "/console/coding-my-plan"},
+		{Title: "用量统计", Path: "/console/coding-usage"},
+		{Title: "套餐管理", Path: "/console/token-plans"},
+		{Title: "我的套餐", Path: "/console/token-my-plan"},
+		{Title: "用量统计", Path: "/console/token-usage"},
+		{Title: "开发文档", Path: "/console/docs"},
 	},
 	RoleOpsSuperAdmin: opsMenus(true),
 	RoleOpsAdmin:      opsMenus(true),
