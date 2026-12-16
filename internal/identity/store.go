@@ -18,6 +18,7 @@ import (
 var ErrUnauthorized = errors.New("unauthorized")
 var ErrForbidden = errors.New("forbidden")
 var ErrInvalidCredentials = errors.New("invalid email or password")
+var ErrEmailExists = errors.New("email already registered")
 
 type Store struct {
 	db *sql.DB
@@ -25,6 +26,44 @@ type Store struct {
 
 func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
+}
+
+// Register creates an external customer account with a bcrypt password hash.
+// Duplicate emails fail with ErrEmailExists.
+func (s *Store) Register(ctx context.Context, email, password, displayName string) (User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	displayName = strings.TrimSpace(displayName)
+	if email == "" || !strings.Contains(email, "@") {
+		return User{}, errors.New("valid email is required")
+	}
+	if len(password) < 8 {
+		return User{}, errors.New("password must be at least 8 characters")
+	}
+	if displayName == "" {
+		return User{}, errors.New("display name is required")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return User{}, err
+	}
+	user := User{}
+	if err := s.db.QueryRowContext(ctx, `
+		INSERT INTO users(email,password_hash,display_name,status)
+		VALUES($1,$2,$3,'active')
+		RETURNING id,email,display_name,status`, email, string(hash), displayName).
+		Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status); err != nil {
+		if isUniqueViolation(err) {
+			return User{}, ErrEmailExists
+		}
+		return User{}, err
+	}
+	return user, nil
+}
+
+// isUniqueViolation detects PostgreSQL unique constraint errors without
+// depending on the driver's error type (works for pgx and lib/pq).
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "23505")
 }
 
 func (s *Store) Login(ctx context.Context, email, password string, sessionTTL time.Duration, accountType string) (string, *Session, error) {

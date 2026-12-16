@@ -10,6 +10,7 @@ import ApiUsagePage from './pages/ApiUsage';
 import PlanManagementPage from './pages/PlanManagement';
 import MyPlanPage from './pages/MyPlan';
 import PlanUsagePage from './pages/PlanUsage';
+import SeatManagementPage from './pages/SeatManagement';
 import DocsPage from './pages/Docs';
 import ConsoleOverviewPage from './pages/ConsoleOverview';
 
@@ -59,6 +60,8 @@ function ConsoleWorkspaceInner({ token, session, onLogout }: {
     { path: 'token-plans', title: '套餐管理', group: 'Token Plan', icon: 'code', module: 'token', element: <PlanManagementPage token={token} planType="token_plan" label="Token Plan" /> },
     { path: 'token-my-plan', title: '我的套餐', group: 'Token Plan', icon: 'users', module: 'token', element: <MyPlanPage token={token} planType="token_plan" label="Token Plan" /> },
     { path: 'token-usage', title: '用量统计', group: 'Token Plan', icon: 'binary', module: 'token', element: <PlanUsagePage token={token} planType="token_plan" label="Token Plan" /> },
+    { path: 'coding-seats', title: '席位分配', group: 'Coding Plan', icon: 'users', module: 'coding', element: <SeatManagementPage token={token} planType="coding_plan" label="Coding Plan" /> },
+    { path: 'token-seats', title: '席位分配', group: 'Token Plan', icon: 'users', module: 'token', element: <SeatManagementPage token={token} planType="token_plan" label="Token Plan" /> },
     { path: 'docs', title: '开发文档', group: '用户控制台', icon: 'audit', module: 'root', element: <DocsPage token={token} /> }
   ], [session, token]);
 

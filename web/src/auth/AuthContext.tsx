@@ -21,6 +21,7 @@ interface AuthContextValue {
   loading: boolean;
   error: string | null;
   login: (email: string, password: string, surface?: LoginSurface) => Promise<void>;
+  register: (email: string, password: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -68,6 +69,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const register = useCallback(async (email: string, password: string, displayName: string) => {
+    setError(null);
+    try {
+      const next = await request<Session>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, display_name: displayName })
+      });
+      if (!next.token) throw new Error('注册响应缺少令牌');
+      localStorage.setItem('token', next.token);
+      setToken(next.token);
+      setSession(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '注册失败');
+      throw cause;
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     if (token) await request<void>('/api/auth/logout', { method: 'POST' }, token).catch(() => undefined);
     localStorage.removeItem('token');
@@ -75,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, [token]);
 
-  const value = useMemo(() => ({ session, loading, error, login, logout }), [session, loading, error, login, logout]);
+  const value = useMemo(() => ({ session, loading, error, login, register, logout }), [session, loading, error, login, register, logout]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

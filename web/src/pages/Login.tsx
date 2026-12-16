@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth, type LoginSurface } from '../auth/AuthContext';
 
 const opsAccounts = [
@@ -69,7 +70,7 @@ export default function Login({ mode = 'customer' }: { mode?: LoginSurface }) {
           <div>{accounts.map(account => <button type="button" key={account.email} onClick={() => useAccount(account.email)}>{account.label}<small>{account.email}</small></button>)}</div>
         </div>
 
-        <footer><span>{isOps ? '仅限授权人员访问' : '企业账号访问'}</span><span>账号密码认证</span></footer>
+        <footer><span>{isOps ? '仅限授权人员访问' : '企业账号访问'}</span><span>{isOps ? '账号密码认证' : <>账号密码认证 · <Link className="auth-link" to="/register">注册新账号</Link></>}</span></footer>
       </section>
 
       <aside className="auth-aside" aria-label="平台说明">

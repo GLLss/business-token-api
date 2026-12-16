@@ -70,6 +70,7 @@ Credits 与模型定价解耦：模型除元定价外配置抵扣系数，模型
 - `usage_requests`、`billing_transactions`、`outbox_events`、路由/价格/倍率快照。
 - `GET /v1/models`、稳定网关错误码、限流响应头和 `Idempotency-Key` 语义。
 - 合同事件同步接口、用量报表与对账查询接口。
+- 用户自助注册（`POST /api/auth/register`，注册即登录）与组织席位管理：`GET/POST /api/organizations/:id/seats`、`DELETE /api/organizations/:id/seats/:seat_id`（仅组织管理员可分配/释放，容量由生效中订阅的 `seat_count` 限制）。
 - Worker 会处理遗留 Outbox、发布网关 Outbox、释放过期冻结、执行周期重置与对账。
 
 配置 `INTERNAL_EVENTS_TOKEN` 后，`/internal/entitlement-events` 等内部接口要求 `X-Internal-Token`（业务系统通过该接口同步客户余额、Coding Plan / Token Plan 订阅与席位权益，本系统不存储合同信息）；本地默认仅允许 loopback 调用。生产部署必须显式配置 Kafka 发布器并验证 `acks=all`，当前仓库实现优先保证 DB Outbox/WAL 兜底链路。
