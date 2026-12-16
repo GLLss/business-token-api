@@ -1,7 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import Login from './pages/Login';
-import Register from './pages/Register';
 import OpsWorkspace from './ops/OpsWorkspace';
 import ConsoleWorkspace from './console/ConsoleWorkspace';
 
@@ -24,7 +23,6 @@ function AppRoutes() {
       <Routes>
         <Route path="/admin/login" element={<Login mode="ops" />} />
         <Route path="/login" element={<Login mode="customer" />} />
-        <Route path="/register" element={<Register />} />
         <Route path="*" element={<Navigate to={requestedOpsEntry ? '/admin/login' : '/login'} replace />} />
       </Routes>
     );

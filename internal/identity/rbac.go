@@ -37,8 +37,6 @@ var roleMenus = map[string][]Menu{
 		{Title: "套餐管理", Path: "/console/token-plans"},
 		{Title: "我的套餐", Path: "/console/token-my-plan"},
 		{Title: "用量统计", Path: "/console/token-usage"},
-		{Title: "席位分配", Path: "/console/coding-seats"},
-		{Title: "席位分配", Path: "/console/token-seats"},
 		{Title: "开发文档", Path: "/console/docs"},
 	},
 	RoleOpsSuperAdmin: opsMenus(true),

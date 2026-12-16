@@ -1462,15 +1462,3 @@ button.secondary:hover:not(:disabled),
     animation-iteration-count: 1 !important;
   }
 }
-
-
-.auth-link {
-  color: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.auth-link:hover {
-  opacity: 0.8;
-}

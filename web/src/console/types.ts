@@ -144,36 +144,3 @@ export interface MyUsageReport {
   days: TeamUsagePoint[];
   model_days: TeamUsageModelDay[];
 }
-
-export interface OrgSeat {
-  id: number;
-  seat_key: string;
-  seat_type: string;
-  project_id: string;
-  status: string;
-  user_id: number;
-  email: string;
-  display_name: string;
-  bound_at: string;
-  unbound_at: string | null;
-  expires_at: string | null;
-}
-
-export interface OrgSeatSubscription {
-  type: string;
-  tier: string;
-  status: string;
-  expires_at: string | null;
-}
-
-export interface OrgSeatOverview {
-  subscription: OrgSeatSubscription | null;
-  total_seats: number;
-  allocated_seats: number;
-  seats: OrgSeat[];
-}
-
-export interface UserOrganizationItem {
-  organization: { id: number; code: string; name: string; status: string };
-  role: string;
-}

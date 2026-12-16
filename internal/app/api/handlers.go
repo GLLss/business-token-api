@@ -33,16 +33,12 @@ func registerAPIRoutes(router *gin.Engine, store *identity.Store, usageStore *us
 
 	api := router.Group("/api")
 	api.POST("/auth/login", login(store))
-	api.POST("/auth/register", register(store))
 
 	authenticated := api.Group("")
 	authenticated.Use(authentication(store))
 	authenticated.POST("/auth/logout", logout(store))
 	authenticated.GET("/auth/session", currentSession)
 	authenticated.GET("/organizations", listUserOrganizations(store))
-	authenticated.GET("/organizations/:id/seats", listOrganizationSeats(store))
-	authenticated.POST("/organizations/:id/seats", allocateOrganizationSeat(store))
-	authenticated.DELETE("/organizations/:id/seats/:seat_id", releaseOrganizationSeat(store))
 	authenticated.GET("/request-logs", requirePermission("usage:read"), listRequestLogs(store))
 	authenticated.GET("/request-logs/:id", requirePermission("usage:read"), getRequestLog(store))
 	if usageStore != nil {
@@ -447,157 +443,6 @@ func listUserOrganizations(store *identity.Store) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
-	}
-}
-
-// register creates an external customer account and immediately issues a
-// session so the client can continue into the console without a second login.
-func register(store *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		request := struct {
-			Email       string `json:"email" binding:"required,email,max=255"`
-			Password    string `json:"password" binding:"required,min=8,max=128"`
-			DisplayName string `json:"display_name" binding:"required,max=64"`
-		}{}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid registration request")
-			return
-		}
-		user, err := store.Register(c.Request.Context(), request.Email, request.Password, request.DisplayName)
-		if err != nil {
-			if errors.Is(err, identity.ErrEmailExists) {
-				errorResponse(c, http.StatusConflict, "email already registered")
-				return
-			}
-			errorResponse(c, http.StatusBadRequest, "register failed")
-			return
-		}
-		token, session, err := store.Login(c.Request.Context(), request.Email, request.Password, sessionTTL, "external")
-		if err != nil {
-			errorResponse(c, http.StatusInternalServerError, "register succeeded but session creation failed")
-			return
-		}
-		auditOperation(store, session, "user", user.ID, "register", map[string]any{"email": user.Email})
-		c.JSON(http.StatusCreated, sessionResponse(token, session))
-	}
-}
-
-func organizationRoleGuard(store *identity.Store, c *gin.Context, orgID int64, adminOnly bool) bool {
-	role, err := store.OrganizationRole(c.Request.Context(), orgID, current(c).User.ID)
-	if err != nil || role == "" {
-		errorResponse(c, http.StatusForbidden, "organization access denied")
-		return false
-	}
-	if adminOnly && role != "admin" {
-		errorResponse(c, http.StatusForbidden, "organization administrator required")
-		return false
-	}
-	return true
-}
-
-func seatErrorResponse(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, identity.ErrForbidden):
-		errorResponse(c, http.StatusForbidden, "organization access denied")
-	case errors.Is(err, identity.ErrSeatAlreadyAllocated):
-		errorResponse(c, http.StatusConflict, "user already holds an active seat of this type")
-	case errors.Is(err, identity.ErrSeatCapacity):
-		errorResponse(c, http.StatusConflict, "seat capacity exhausted")
-	case errors.Is(err, identity.ErrNoActivePlan),
-		errors.Is(err, identity.ErrSubscriptionMissingPlan),
-		errors.Is(err, identity.ErrTargetNotMember),
-		errors.Is(err, identity.ErrInvalidSeatType):
-		errorResponse(c, http.StatusBadRequest, err.Error())
-	case errors.Is(err, sql.ErrNoRows):
-		errorResponse(c, http.StatusNotFound, "seat not found")
-	default:
-		errorResponse(c, http.StatusInternalServerError, "seat operation failed")
-	}
-}
-
-func listOrganizationSeats(store *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil || orgID <= 0 {
-			errorResponse(c, http.StatusBadRequest, "invalid organization id")
-			return
-		}
-		if !organizationRoleGuard(store, c, orgID, false) {
-			return
-		}
-		seatType := c.DefaultQuery("seat_type", identity.SeatTypeCodingPlan)
-		overview, err := store.ListOrganizationSeats(c.Request.Context(), orgID, seatType)
-		if err != nil {
-			seatErrorResponse(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"item": overview})
-	}
-}
-
-func allocateOrganizationSeat(store *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil || orgID <= 0 {
-			errorResponse(c, http.StatusBadRequest, "invalid organization id")
-			return
-		}
-		request := struct {
-			UserID    int64  `json:"user_id" binding:"required,gt=0"`
-			SeatType  string `json:"seat_type" binding:"omitempty,oneof=coding_plan token_plan"`
-			ProjectID string `json:"project_id" binding:"omitempty,max=128"`
-		}{}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			errorResponse(c, http.StatusBadRequest, "invalid seat allocation request")
-			return
-		}
-		if request.SeatType == "" {
-			request.SeatType = identity.SeatTypeCodingPlan
-		}
-		if !organizationRoleGuard(store, c, orgID, true) {
-			return
-		}
-		session := current(c)
-		seat, err := store.AllocateSeat(c.Request.Context(), orgID, identity.AllocateSeatOptions{
-			ActorID: session.User.ID, UserID: request.UserID,
-			SeatType: request.SeatType, ProjectID: request.ProjectID,
-		})
-		if err != nil {
-			seatErrorResponse(c, err)
-			return
-		}
-		auditOperation(store, session, "seat", seat.ID, "allocate", map[string]any{
-			"org_id": orgID, "user_id": request.UserID, "seat_type": seat.SeatType,
-		})
-		c.JSON(http.StatusCreated, gin.H{"item": seat})
-	}
-}
-
-func releaseOrganizationSeat(store *identity.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-		if err != nil || orgID <= 0 {
-			errorResponse(c, http.StatusBadRequest, "invalid organization id")
-			return
-		}
-		seatID, err := strconv.ParseInt(c.Param("seat_id"), 10, 64)
-		if err != nil || seatID <= 0 {
-			errorResponse(c, http.StatusBadRequest, "invalid seat id")
-			return
-		}
-		if !organizationRoleGuard(store, c, orgID, true) {
-			return
-		}
-		session := current(c)
-		seat, err := store.ReleaseSeat(c.Request.Context(), orgID, session.User.ID, seatID)
-		if err != nil {
-			seatErrorResponse(c, err)
-			return
-		}
-		auditOperation(store, session, "seat", seat.ID, "release", map[string]any{
-			"org_id": orgID, "user_id": seat.UserID, "seat_type": seat.SeatType,
-		})
-		c.JSON(http.StatusOK, gin.H{"item": seat})
 	}
 }
 
