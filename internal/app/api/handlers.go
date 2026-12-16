@@ -33,12 +33,16 @@ func registerAPIRoutes(router *gin.Engine, store *identity.Store, usageStore *us
 
 	api := router.Group("/api")
 	api.POST("/auth/login", login(store))
+	api.POST("/auth/register", register(store))
 
 	authenticated := api.Group("")
 	authenticated.Use(authentication(store))
 	authenticated.POST("/auth/logout", logout(store))
 	authenticated.GET("/auth/session", currentSession)
 	authenticated.GET("/organizations", listUserOrganizations(store))
+	authenticated.GET("/organizations/:id/seats", listOrganizationSeats(store))
+	authenticated.POST("/organizations/:id/seats", allocateOrganizationSeat(store))
+	authenticated.DELETE("/organizations/:id/seats/:seat_id", releaseOrganizationSeat(store))
 	authenticated.GET("/request-logs", requirePermission("usage:read"), listRequestLogs(store))
 	authenticated.GET("/request-logs/:id", requirePermission("usage:read"), getRequestLog(store))
 	if usageStore != nil {
@@ -446,6 +450,178 @@ func listUserOrganizations(store *identity.Store) gin.HandlerFunc {
 	}
 }
 
+// register creates an external account via phone + verification code and
+// immediately issues a session. The code is format-checked only because no
+// SMS provider is integrated yet. Registering with the phone of a pending
+// seat-invitation account activates that account and inherits its seats.
+func register(store *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		request := struct {
+			Phone       string `json:"phone" binding:"required"`
+			Code        string `json:"code" binding:"required"`
+			Email       string `json:"email" binding:"omitempty,email,max=255"`
+			DisplayName string `json:"display_name" binding:"omitempty,max=64"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid registration request")
+			return
+		}
+		user, err := store.Register(c.Request.Context(), identity.RegisterOptions{
+			Phone: request.Phone, Code: request.Code,
+			Email: request.Email, DisplayName: request.DisplayName,
+		})
+		if err != nil {
+			switch {
+			case errors.Is(err, identity.ErrPhoneExists):
+				errorResponse(c, http.StatusConflict, "phone already registered")
+			case errors.Is(err, identity.ErrEmailExists):
+				errorResponse(c, http.StatusConflict, "email already registered")
+			case errors.Is(err, identity.ErrInvalidPhone):
+				errorResponse(c, http.StatusBadRequest, "valid phone number is required")
+			case errors.Is(err, identity.ErrInvalidCode):
+				errorResponse(c, http.StatusBadRequest, "verification code must be 6 digits")
+			default:
+				errorResponse(c, http.StatusBadRequest, "register failed")
+			}
+			return
+		}
+		token, session, err := store.LoginByPhone(c.Request.Context(), request.Phone, request.Code, sessionTTL)
+		if err != nil {
+			errorResponse(c, http.StatusInternalServerError, "register succeeded but session creation failed")
+			return
+		}
+		auditOperation(store, session, "user", user.ID, "register", map[string]any{})
+		c.JSON(http.StatusCreated, sessionResponse(token, session))
+	}
+}
+
+func organizationRoleGuard(store *identity.Store, c *gin.Context, orgID int64, adminOnly bool) bool {
+	role, err := store.OrganizationRole(c.Request.Context(), orgID, current(c).User.ID)
+	if err != nil || role == "" {
+		errorResponse(c, http.StatusForbidden, "organization access denied")
+		return false
+	}
+	if adminOnly && role != "admin" {
+		errorResponse(c, http.StatusForbidden, "organization administrator required")
+		return false
+	}
+	return true
+}
+
+func seatErrorResponse(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, identity.ErrForbidden):
+		errorResponse(c, http.StatusForbidden, "organization access denied")
+	case errors.Is(err, identity.ErrPhoneUnavailable):
+		errorResponse(c, http.StatusConflict, "phone number account is unavailable")
+	case errors.Is(err, identity.ErrSeatAlreadyAllocated):
+		errorResponse(c, http.StatusConflict, "user already holds an active seat of this type")
+	case errors.Is(err, identity.ErrSeatCapacity):
+		errorResponse(c, http.StatusConflict, "seat capacity exhausted")
+	case errors.Is(err, identity.ErrNoActivePlan),
+		errors.Is(err, identity.ErrSubscriptionMissingPlan),
+		errors.Is(err, identity.ErrInvalidSeatType),
+		errors.Is(err, identity.ErrInvalidPhone):
+		errorResponse(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, sql.ErrNoRows):
+		errorResponse(c, http.StatusNotFound, "seat not found")
+	default:
+		errorResponse(c, http.StatusInternalServerError, "seat operation failed")
+	}
+}
+
+func listOrganizationSeats(store *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil || orgID <= 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		if !organizationRoleGuard(store, c, orgID, false) {
+			return
+		}
+		seatType := c.DefaultQuery("seat_type", identity.SeatTypeCodingPlan)
+		overview, err := store.ListOrganizationSeats(c.Request.Context(), orgID, seatType)
+		if err != nil {
+			seatErrorResponse(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"item": overview})
+	}
+}
+
+// allocateOrganizationSeat adds an organization member identified by phone
+// number and binds a plan seat in one step. Name and email are org-scoped:
+// the same person may carry different values in different organizations.
+func allocateOrganizationSeat(store *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil || orgID <= 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		request := struct {
+			Phone       string `json:"phone" binding:"required"`
+			DisplayName string `json:"display_name" binding:"omitempty,max=64"`
+			Email       string `json:"email" binding:"omitempty,email,max=255"`
+			SeatType    string `json:"seat_type" binding:"omitempty,oneof=coding_plan token_plan"`
+			ProjectID   string `json:"project_id" binding:"omitempty,max=128"`
+		}{}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			errorResponse(c, http.StatusBadRequest, "invalid seat allocation request")
+			return
+		}
+		if request.SeatType == "" {
+			request.SeatType = identity.SeatTypeCodingPlan
+		}
+		if !organizationRoleGuard(store, c, orgID, true) {
+			return
+		}
+		session := current(c)
+		seat, err := store.AllocateSeat(c.Request.Context(), orgID, identity.AllocateSeatOptions{
+			ActorID: session.User.ID, Phone: request.Phone,
+			DisplayName: request.DisplayName, Email: request.Email,
+			SeatType: request.SeatType, ProjectID: request.ProjectID,
+		})
+		if err != nil {
+			seatErrorResponse(c, err)
+			return
+		}
+		auditOperation(store, session, "seat", seat.ID, "allocate", map[string]any{
+			"org_id": orgID, "user_id": seat.UserID, "seat_type": seat.SeatType, "phone": seat.Phone != "",
+		})
+		c.JSON(http.StatusCreated, gin.H{"item": seat})
+	}
+}
+
+func releaseOrganizationSeat(store *identity.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		orgID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil || orgID <= 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid organization id")
+			return
+		}
+		seatID, err := strconv.ParseInt(c.Param("seat_id"), 10, 64)
+		if err != nil || seatID <= 0 {
+			errorResponse(c, http.StatusBadRequest, "invalid seat id")
+			return
+		}
+		if !organizationRoleGuard(store, c, orgID, true) {
+			return
+		}
+		session := current(c)
+		seat, err := store.ReleaseSeat(c.Request.Context(), orgID, session.User.ID, seatID)
+		if err != nil {
+			seatErrorResponse(c, err)
+			return
+		}
+		auditOperation(store, session, "seat", seat.ID, "release", map[string]any{
+			"org_id": orgID, "user_id": seat.UserID, "seat_type": seat.SeatType,
+		})
+		c.JSON(http.StatusOK, gin.H{"item": seat})
+	}
+}
+
 func opsUsers(store *governance.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		items, err := store.OpsUsers(c.Request.Context())
@@ -562,12 +738,31 @@ func auditOperation(store *identity.Store, session *identity.Session, resource s
 func login(store *identity.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		request := struct {
-			Email    string `json:"email" binding:"required,email"`
-			Password string `json:"password" binding:"required"`
+			Email    string `json:"email" binding:"omitempty,email"`
+			Password string `json:"password" binding:"omitempty"`
+			Phone    string `json:"phone" binding:"omitempty"`
+			Code     string `json:"code" binding:"omitempty"`
 			Surface  string `json:"surface" binding:"omitempty,oneof=ops customer"`
 		}{}
 		if err := c.ShouldBindJSON(&request); err != nil {
 			errorResponse(c, http.StatusBadRequest, "invalid request")
+			return
+		}
+		if request.Phone != "" {
+			if request.Surface == "ops" {
+				errorResponse(c, http.StatusBadRequest, "phone login is only available for customer accounts")
+				return
+			}
+			token, session, err := store.LoginByPhone(c.Request.Context(), request.Phone, request.Code, sessionTTL)
+			if err != nil {
+				errorResponse(c, http.StatusUnauthorized, "invalid phone or verification code")
+				return
+			}
+			c.JSON(http.StatusOK, sessionResponse(token, session))
+			return
+		}
+		if request.Email == "" || request.Password == "" {
+			errorResponse(c, http.StatusBadRequest, "email/password or phone/code is required")
 			return
 		}
 		accountType := "external"

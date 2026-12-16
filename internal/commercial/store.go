@@ -219,6 +219,7 @@ func (s *Store) ConsolePlanOverview(ctx context.Context, userID int64, planType 
 	if err != nil {
 		return nil, err
 	}
+	overview.OrganizationID = orgID
 	_ = s.db.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM org_users WHERE org_id=$1 AND user_id=$2 AND role='admin'), (
 		    SELECT o.name FROM organizations o WHERE o.id=$1)`, orgID, userID).

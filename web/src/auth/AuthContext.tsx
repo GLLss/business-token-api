@@ -16,11 +16,20 @@ export interface Session {
   menus: Menu[];
 }
 
+export interface PhoneRegisterInput {
+  phone: string;
+  code: string;
+  display_name?: string;
+  email?: string;
+}
+
 interface AuthContextValue {
   session: Session | null;
   loading: boolean;
   error: string | null;
   login: (email: string, password: string, surface?: LoginSurface) => Promise<void>;
+  loginByPhone: (phone: string, code: string) => Promise<void>;
+  register: (input: PhoneRegisterInput) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -68,6 +77,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const loginByPhone = useCallback(async (phone: string, code: string) => {
+    setError(null);
+    try {
+      const next = await request<Session>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ phone, code, surface: 'customer' })
+      });
+      if (!next.token) throw new Error('登录响应缺少令牌');
+      localStorage.setItem('token', next.token);
+      setToken(next.token);
+      setSession(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '登录失败');
+      throw cause;
+    }
+  }, []);
+
+  const register = useCallback(async (input: PhoneRegisterInput) => {
+    setError(null);
+    try {
+      const next = await request<Session>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      });
+      if (!next.token) throw new Error('注册响应缺少令牌');
+      localStorage.setItem('token', next.token);
+      setToken(next.token);
+      setSession(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '注册失败');
+      throw cause;
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     if (token) await request<void>('/api/auth/logout', { method: 'POST' }, token).catch(() => undefined);
     localStorage.removeItem('token');
@@ -75,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, [token]);
 
-  const value = useMemo(() => ({ session, loading, error, login, logout }), [session, loading, error, login, logout]);
+  const value = useMemo(() => ({ session, loading, error, login, loginByPhone, register, logout }), [session, loading, error, login, loginByPhone, register, logout]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

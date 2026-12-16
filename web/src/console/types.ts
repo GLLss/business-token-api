@@ -51,6 +51,7 @@ export interface OrgMember {
   id: number;
   email: string;
   display_name: string;
+  phone?: string;
   role: string;
   status: string;
   created_at: string;
@@ -74,6 +75,7 @@ export interface MySeatVM { seat_id: number; seat_key: string; seat_type: string
 
 export interface ConsolePlanOverview {
   plan_type: string;
+  organization_id?: number;
   is_org_admin: boolean;
   org_name?: string;
   subscription: PlanSubscriptionVM | null;

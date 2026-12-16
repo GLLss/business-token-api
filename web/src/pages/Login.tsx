@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth, type LoginSurface } from '../auth/AuthContext';
 
 const opsAccounts = [
@@ -14,25 +15,48 @@ const customerAccounts = [
 ];
 
 export default function Login({ mode = 'customer' }: { mode?: LoginSurface }) {
-  const { login, error } = useAuth();
+  const { login, loginByPhone, error } = useAuth();
   const isOps = mode === 'ops';
+  const [loginMode, setLoginMode] = useState<'code' | 'password'>(isOps ? 'password' : 'code');
+  const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
   const [email, setEmail] = useState(isOps ? 'super@demo.test' : 'yf@demo.test');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [codeHint, setCodeHint] = useState('');
   const accounts = isOps ? opsAccounts : customerAccounts;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitting(true);
     try {
-      await login(email, password, mode);
+      if (loginMode === 'code') {
+        if (!/^1\d{10}$/.test(phone.trim())) {
+          setCodeHint('请输入 11 位手机号');
+          return;
+        }
+        if (!/^\d{6}$/.test(code.trim())) {
+          setCodeHint('请输入 6 位数字验证码');
+          return;
+        }
+        await loginByPhone(phone.trim(), code.trim());
+      } else {
+        await login(email, password, mode);
+      }
     } catch {
       // AuthContext 已记录错误。
     } finally {
       setSubmitting(false);
     }
   };
+
+  const sendCode = () => {
+    // 短信服务尚未接入：演示环境验证码可任意输入 6 位数字。
+    setCodeHint('短信服务未接入，演示环境可直接输入任意 6 位数字作为验证码。');
+  };
+
   const useAccount = (accountEmail: string) => {
+    setLoginMode('password');
     setEmail(accountEmail);
     setPassword('Demo123!');
   };
@@ -52,24 +76,53 @@ export default function Login({ mode = 'customer' }: { mode?: LoginSurface }) {
         </div>
 
         <form className="auth-form" onSubmit={submit}>
-          <label>
-            <span>工作邮箱</span>
-            <input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" required />
-          </label>
-          <label>
-            <span>密码</span>
-            <input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" placeholder="输入登录密码" required />
-          </label>
-          {error && <p className="auth-error">{error}</p>}
+          {!isOps && (
+            <div className="auth-mode-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={loginMode === 'code'} className={loginMode === 'code' ? 'is-active' : ''} onClick={() => { setLoginMode('code'); setCodeHint(''); }}>验证码登录</button>
+              <button type="button" role="tab" aria-selected={loginMode === 'password'} className={loginMode === 'password' ? 'is-active' : ''} onClick={() => { setLoginMode('password'); setCodeHint(''); }}>密码登录</button>
+            </div>
+          )}
+          {loginMode === 'code' ? (
+            <>
+              <label>
+                <span>手机号</span>
+                <input value={phone} onChange={event => setPhone(event.target.value)} maxLength={11} placeholder="11 位手机号" inputMode="numeric" required />
+              </label>
+              <label>
+                <span>验证码</span>
+                <div className="auth-code-row">
+                  <input value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} maxLength={6} placeholder="6 位数字" inputMode="numeric" required />
+                  <button type="button" className="auth-code-button" onClick={sendCode}>获取验证码</button>
+                </div>
+              </label>
+              {codeHint && <p className="auth-hint">{codeHint}</p>}
+            </>
+          ) : (
+            <>
+              <label>
+                <span>工作邮箱</span>
+                <input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" required />
+              </label>
+              <label>
+                <span>密码</span>
+                <input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" placeholder="输入登录密码" required />
+              </label>
+            </>
+          )}
+          {loginMode === 'password' && error && <p className="auth-error">{error}</p>}
+          {loginMode === 'code' && error && <p className="auth-error">{error}</p>}
           <button type="submit" disabled={submitting}>{submitting ? '正在验证身份…' : '进入控制台'}<span>→</span></button>
         </form>
 
         <div className="auth-accounts">
-          <span>演示账号</span>
+          <span>{isOps ? '演示账号' : '演示账号（密码登录）'}</span>
           <div>{accounts.map(account => <button type="button" key={account.email} onClick={() => useAccount(account.email)}>{account.label}<small>{account.email}</small></button>)}</div>
         </div>
 
-        <footer><span>{isOps ? '仅限授权人员访问' : '企业账号访问'}</span><span>账号密码认证</span></footer>
+        <footer>
+          <span>{isOps ? '仅限授权人员访问' : '企业账号访问'}</span>
+          <span>{isOps ? '账号密码认证' : <>账号密码认证 · <Link className="auth-link" to="/register">注册新账号</Link></>}</span>
+        </footer>
       </section>
 
       <aside className="auth-aside" aria-label="平台说明">

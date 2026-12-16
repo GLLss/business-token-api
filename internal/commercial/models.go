@@ -65,6 +65,7 @@ type ConsolePlanWindow struct {
 // ConsolePlanOverview powers the user console plan pages (我的套餐/套餐管理).
 type ConsolePlanOverview struct {
 	PlanType       string              `json:"plan_type"`
+	OrganizationID int64               `json:"organization_id,omitempty"`
 	IsOrgAdmin     bool                `json:"is_org_admin"`
 	OrgName        string              `json:"org_name,omitempty"`
 	Subscription   *PlanSubscriptionVM `json:"subscription,omitempty"`

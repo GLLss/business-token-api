@@ -122,20 +122,21 @@ type Member struct {
 	ID          int64     `json:"id"`
 	Email       string    `json:"email"`
 	DisplayName string    `json:"display_name"`
+	Phone       string    `json:"phone,omitempty"`
 	Role        string    `json:"role"`
 	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Customer struct {
-	ID               int64      `json:"id"`
-	Name             string     `json:"name"`
-	Status           string     `json:"status"`
-	HealthScore      int        `json:"health_score"`
-	RiskLevel        string     `json:"risk_level"`
-	RemainingCredits int64      `json:"remaining_credits"`
+	ID                   int64      `json:"id"`
+	Name                 string     `json:"name"`
+	Status               string     `json:"status"`
+	HealthScore          int        `json:"health_score"`
+	RiskLevel            string     `json:"risk_level"`
+	RemainingCredits     int64      `json:"remaining_credits"`
 	SubscriptionSyncedAt *time.Time `json:"subscription_synced_at,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
+	CreatedAt            time.Time  `json:"created_at"`
 }
 
 type CustomerDetail struct {

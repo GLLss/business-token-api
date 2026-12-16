@@ -18,6 +18,11 @@ import (
 var ErrUnauthorized = errors.New("unauthorized")
 var ErrForbidden = errors.New("forbidden")
 var ErrInvalidCredentials = errors.New("invalid email or password")
+var ErrEmailExists = errors.New("email already registered")
+var ErrPhoneExists = errors.New("phone already registered")
+var ErrInvalidPhone = errors.New("valid phone number is required")
+var ErrInvalidCode = errors.New("verification code must be 6 digits")
+var ErrPhoneUnavailable = errors.New("phone number account is unavailable")
 
 type Store struct {
 	db *sql.DB
@@ -25,6 +30,147 @@ type Store struct {
 
 func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
+}
+
+// RegisterOptions collects phone verification-code registration input.
+// Email is optional; the verification code is format-checked only because no
+// SMS provider is integrated yet.
+type RegisterOptions struct {
+	Phone       string
+	Code        string
+	Email       string
+	DisplayName string
+}
+
+// normalizePhone trims the input and validates the mainland China mobile
+// format (11 digits starting with 1).
+func normalizePhone(phone string) (string, error) {
+	phone = strings.TrimSpace(phone)
+	if len(phone) != 11 || phone[0] != '1' {
+		return "", ErrInvalidPhone
+	}
+	for _, digit := range phone {
+		if digit < '0' || digit > '9' {
+			return "", ErrInvalidPhone
+		}
+	}
+	return phone, nil
+}
+
+func isValidCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, digit := range code {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Register creates an external account by phone + verification code, or
+// activates a pending account that was pre-created by seat allocation with the
+// same phone number. Email is optional; a provided email must be globally
+// unique. Duplicate phones return ErrPhoneExists.
+func (s *Store) Register(ctx context.Context, options RegisterOptions) (User, error) {
+	phone, err := normalizePhone(options.Phone)
+	if err != nil {
+		return User{}, err
+	}
+	if !isValidCode(strings.TrimSpace(options.Code)) {
+		return User{}, ErrInvalidCode
+	}
+	email := strings.ToLower(strings.TrimSpace(options.Email))
+	displayName := strings.TrimSpace(options.DisplayName)
+	if email != "" && !strings.Contains(email, "@") {
+		return User{}, errors.New("valid email is required")
+	}
+	if displayName == "" {
+		displayName = phone
+	}
+	user := User{}
+	err = s.db.QueryRowContext(ctx, `
+		INSERT INTO users(email,phone,password_hash,display_name,status)
+		VALUES(NULLIF($1,''),$2,'',$3,'active')
+		RETURNING id,email,display_name,status`, email, phone, displayName).
+		Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status)
+	if err == nil {
+		return user, nil
+	}
+	if !isUniqueViolation(err) {
+		// Fall through to the pending-activation path below on constraint
+		// conflicts only; anything else is a real failure.
+		if !strings.Contains(err.Error(), "duplicate key") {
+			return User{}, err
+		}
+	}
+	// A row with the same phone (pending invitation) or email may exist.
+	var existingID int64
+	var existingStatus string
+	var existingEmail sql.NullString
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT id,status,email FROM users WHERE phone=$1`, phone).
+		Scan(&existingID, &existingStatus, &existingEmail); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return User{}, ErrEmailExists
+		}
+		return User{}, err
+	}
+	switch existingStatus {
+	case "pending":
+		if _, err := s.db.ExecContext(ctx, `
+			UPDATE users SET status='active',
+				email=COALESCE(NULLIF($1,''),email),
+				display_name=COALESCE(NULLIF($2,''),display_name)
+			WHERE id=$3 AND status='pending'`, email, displayName, existingID); err != nil {
+			return User{}, err
+		}
+	case "active":
+		return User{}, ErrPhoneExists
+	default:
+		return User{}, ErrPhoneUnavailable
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT id,email,display_name,status FROM users WHERE id=$1`, existingID).
+		Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
+// LoginByPhone issues a session for an active external account identified by
+// phone number. The verification code is format-checked only (no SMS provider
+// is integrated yet).
+func (s *Store) LoginByPhone(ctx context.Context, phone, code string, sessionTTL time.Duration) (string, *Session, error) {
+	phone, err := normalizePhone(phone)
+	if err != nil {
+		return "", nil, ErrInvalidCredentials
+	}
+	if !isValidCode(strings.TrimSpace(code)) {
+		return "", nil, ErrInvalidCredentials
+	}
+	var user User
+	err = s.db.QueryRowContext(ctx, `
+		SELECT id,COALESCE(email,''),display_name,status FROM users
+		WHERE phone=$1 AND status='active'`, phone).
+		Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status)
+	if err != nil {
+		return "", nil, ErrInvalidCredentials
+	}
+	token, err := generateToken()
+	if err != nil {
+		return "", nil, err
+	}
+	tokenHash := hashToken(token)
+	expiresAt := time.Now().Add(sessionTTL)
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,$3)`,
+		tokenHash, user.ID, expiresAt); err != nil {
+		return "", nil, err
+	}
+	session := &Session{TokenHash: tokenHash, User: user, UserType: "external", Role: RoleUser, ExpiresAt: expiresAt}
+	return token, session, nil
 }
 
 func (s *Store) Login(ctx context.Context, email, password string, sessionTTL time.Duration, accountType string) (string, *Session, error) {
@@ -208,7 +354,8 @@ func (s *Store) ListOrganizationsForUser(ctx context.Context, userID int64) ([]U
 
 func (s *Store) ListOrganizationMembers(ctx context.Context, orgID int64) ([]OrganizationMember, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.org_id,m.user_id,u.email,u.display_name,m.role,u.status,
+		SELECT m.org_id,m.user_id,COALESCE(NULLIF(m.email,''),COALESCE(u.email,'')),
+		       COALESCE(NULLIF(m.display_name,''),u.display_name),m.role,u.status,
 		       (SELECT MAX(r.created_at) FROM request_logs r WHERE r.user_id=u.id),m.created_at
 		FROM org_users m
 		JOIN users u ON u.id=m.user_id
@@ -456,6 +603,12 @@ func (s *Store) GetRequestLog(ctx context.Context, userID, id int64) (RequestLog
 	return log, err
 }
 
+// isUniqueViolation detects PostgreSQL unique constraint errors without
+// depending on the driver's error type (works for pgx and lib/pq).
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "23505")
+}
+
 func generateToken() (string, error) {
 	buffer := make([]byte, 24)
 	if _, err := rand.Read(buffer); err != nil {
@@ -584,7 +737,7 @@ func (s *Store) AuthenticateGatewayKey(ctx context.Context, plaintext, remoteAdd
 		SELECT k.id,k.user_id,k.org_id,k.seat_id,COALESCE(k.project_id,''),k.key_type,
 		       array_to_string(k.allowed_models,','),k.rate_limit_per_minute,k.rate_limit_per_second,
 		       k.rate_limit_tpm,k.concurrency_limit,k.expires_at,
-		       u.id,u.email,u.display_name,u.status,
+		       u.id,COALESCE(u.email,''),u.display_name,u.status,
 		       u.rate_limit_per_second,u.rate_limit_per_minute,u.rate_limit_tpm,u.concurrency_limit
 		FROM api_keys k
 		JOIN users u ON u.id=k.user_id AND u.status='active'

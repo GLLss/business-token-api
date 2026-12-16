@@ -341,7 +341,8 @@ func (s *Store) UpdateOrgSettings(ctx context.Context, orgID int64, settings Org
 
 func (s *Store) ListMembers(ctx context.Context, orgID int64) ([]Member, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.user_id,u.email,u.display_name,m.role,u.status,m.created_at
+		SELECT m.user_id,COALESCE(NULLIF(m.email,''),COALESCE(u.email,'')),
+		       COALESCE(NULLIF(m.display_name,''),u.display_name),COALESCE(u.phone,''),m.role,u.status,m.created_at
 		FROM org_users m JOIN users u ON u.id=m.user_id
 		WHERE m.org_id=$1
 		ORDER BY m.role='admin' DESC,m.created_at,u.id`, orgID)
@@ -352,7 +353,7 @@ func (s *Store) ListMembers(ctx context.Context, orgID int64) ([]Member, error) 
 	items := []Member{}
 	for rows.Next() {
 		item := Member{}
-		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Role, &item.Status, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Phone, &item.Role, &item.Status, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -2002,4 +2003,3 @@ func (s *Store) getPlanShell(ctx context.Context, planID int64) (PlanShell, erro
 		Scan(&item.ID, &item.Code, &item.Name, &item.Description, &item.BillingMode, &item.Tier, &item.Status, &item.CurrentVersion, &item.CreatedAt)
 	return item, err
 }
-

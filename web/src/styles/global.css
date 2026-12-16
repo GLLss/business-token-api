@@ -1462,3 +1462,65 @@ button.secondary:hover:not(:disabled),
     animation-iteration-count: 1 !important;
   }
 }
+
+
+.auth-mode-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.auth-mode-tabs button {
+  flex: 1;
+  padding: 8px 0;
+  border: 1px solid rgba(120, 126, 152, 0.3);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.65;
+}
+
+.auth-mode-tabs button.is-active {
+  opacity: 1;
+  font-weight: 600;
+  border-color: currentColor;
+}
+
+.auth-code-row {
+  display: flex;
+  gap: 8px;
+}
+
+.auth-code-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.auth-code-button {
+  white-space: nowrap;
+  padding: 0 12px;
+  border: 1px solid rgba(120, 126, 152, 0.3);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+  color: inherit;
+}
+
+.auth-hint {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.auth-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-link:hover {
+  opacity: 0.8;
+}

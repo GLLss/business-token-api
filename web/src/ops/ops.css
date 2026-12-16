@@ -4322,3 +4322,10 @@
 .ops-root .ops-status {
   font-size: 11px;
 }
+
+
+.gw-form-hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--gw-faint, #8b8fa3);
+}
